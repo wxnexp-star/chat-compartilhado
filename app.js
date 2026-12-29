@@ -18,30 +18,6 @@ const LOCAL_SITE_UNLOCKED_KEY = "mural_site_desbloqueado_v1";
 const SENHA_SITE_HASH = "4cd30640d9cae8bf7e5b2272cb66664bca3440e45e1689b220edf2814c56d0a3";
 const SENHA_ADMIN_HASH = "b9b9d96bbbfc513fe4a772d82a8163eccf018de1dbba968ab7e6d7775cb50c5c";
 
-const memoryStorage = new Map();
-
-function storageGet(key) {
-  try {
-    const val = window.localStorage.getItem(key);
-    if (val !== null) return val;
-  } catch {}
-  return memoryStorage.has(key) ? memoryStorage.get(key) : null;
-}
-
-function storageSet(key, value) {
-  memoryStorage.set(key, String(value));
-  try {
-    window.localStorage.setItem(key, String(value));
-  } catch {}
-}
-
-function storageRemove(key) {
-  memoryStorage.delete(key);
-  try {
-    window.localStorage.removeItem(key);
-  } catch {}
-}
-
 async function sha256Hex(texto) {
   const data = new TextEncoder().encode(texto);
   const hashBuffer = await crypto.subtle.digest("SHA-256", data);
@@ -53,12 +29,12 @@ async function sha256Hex(texto) {
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // State
-let currentUser = null;
+let currentUser = null; // { id, handle, display_name, avatar_url, banner_url }
 let todosArquivos = [];
 let todasMensagensChat = [];
 let abaAtual = "home";
 let chatSubAba = "universal";
-let activeDmPeer = null;
+let activeDmPeer = null; // { handle, display_name, avatar_url }
 let realtimeIniciado = false;
 let chatRealtimeIniciado = false;
 let dmRealtimeIniciado = false;
@@ -93,8 +69,8 @@ let pendingRestoreProfile = null;
 let openMenuKey = null;
 let profilesCache = {};
 let dmMessagesCache = [];
-let replyingGlobal = null;
-let replyingDm = null;
+let replyingGlobal = null; // { id, author, content }
+let replyingDm = null;     // { id, author, content }
 
 const globalReplyBar = document.getElementById("globalReplyBar");
 const globalReplyAuthor = document.getElementById("globalReplyAuthor");
@@ -218,7 +194,6 @@ function normalizarHandle(raw) {
 }
 
 function renderAvatarInto(el, profile) {
-  if (!el) return;
   if (profile && profile.avatar_url) {
     el.innerHTML = `<img src="${escapeHtml(profile.avatar_url)}" alt="" />`;
   } else {
@@ -228,7 +203,6 @@ function renderAvatarInto(el, profile) {
 }
 
 function mostrarStatus(texto) {
-  if (!statusMsg) return;
   statusMsg.textContent = texto;
   statusMsg.hidden = false;
   setTimeout(() => { statusMsg.hidden = true; }, 4500);
@@ -240,44 +214,32 @@ function gerarTokenSeguro() {
 }
 
 function isAdmin() {
-  return storageGet(LOCAL_ADMIN_KEY) === "true";
-}
-
-function isSiteUnlocked() {
-  return storageGet(LOCAL_SITE_UNLOCKED_KEY) === "true";
-}
-
-function setSiteUnlocked(unlocked) {
-  if (unlocked) {
-    storageSet(LOCAL_SITE_UNLOCKED_KEY, "true");
-  } else {
-    storageRemove(LOCAL_SITE_UNLOCKED_KEY);
-  }
+  return localStorage.getItem(LOCAL_ADMIN_KEY) === "true";
 }
 
 function atualizarBadgeAdmin() {
-  if (btnAdminBadge) btnAdminBadge.hidden = !isAdmin();
-  if (viewChat && !viewChat.hidden && chatSubAba === "universal") renderizarMensagensChat();
+  btnAdminBadge.hidden = !isAdmin();
+  if (!viewChat.hidden && chatSubAba === "universal") renderizarMensagensChat();
 }
 
 function getMeusTokens() {
-  try { return JSON.parse(storageGet(LOCAL_TOKENS_KEY) || "{}"); } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(LOCAL_TOKENS_KEY) || "{}"); } catch { return {}; }
 }
 function salvarMeuToken(id, token) {
-  const t = getMeusTokens(); t[String(id)] = token; storageSet(LOCAL_TOKENS_KEY, JSON.stringify(t));
+  const t = getMeusTokens(); t[String(id)] = token; localStorage.setItem(LOCAL_TOKENS_KEY, JSON.stringify(t));
 }
 function removerMeuToken(id) {
-  const t = getMeusTokens(); delete t[String(id)]; storageSet(LOCAL_TOKENS_KEY, JSON.stringify(t));
+  const t = getMeusTokens(); delete t[String(id)]; localStorage.setItem(LOCAL_TOKENS_KEY, JSON.stringify(t));
 }
 
 function getMeusChatTokens() {
-  try { return JSON.parse(storageGet(LOCAL_CHAT_TOKENS_KEY) || "{}"); } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(LOCAL_CHAT_TOKENS_KEY) || "{}"); } catch { return {}; }
 }
 function salvarMeuChatToken(id, token) {
-  const t = getMeusChatTokens(); t[String(id)] = token; storageSet(LOCAL_CHAT_TOKENS_KEY, JSON.stringify(t));
+  const t = getMeusChatTokens(); t[String(id)] = token; localStorage.setItem(LOCAL_CHAT_TOKENS_KEY, JSON.stringify(t));
 }
 function removerMeuChatToken(id) {
-  const t = getMeusChatTokens(); delete t[String(id)]; storageSet(LOCAL_CHAT_TOKENS_KEY, JSON.stringify(t));
+  const t = getMeusChatTokens(); delete t[String(id)]; localStorage.setItem(LOCAL_CHAT_TOKENS_KEY, JSON.stringify(t));
 }
 
 function classificarTipo(mime = "", nome = "") {
@@ -304,102 +266,86 @@ function extrairCaminhoStorage(fileUrl) {
 }
 
 // Owner Mode
-if (logoTitulo) {
-  logoTitulo.addEventListener("dblclick", async () => {
-    if (isAdmin()) {
-      if (confirm("Desativar o Modo Dono neste computador?")) {
-        storageRemove(LOCAL_ADMIN_KEY);
-        atualizarBadgeAdmin();
-        renderizarGaleria();
-        mostrarStatus("Modo Dono desativado.");
-      }
-      return;
-    }
-    const tentativa = prompt("Digite a senha de dono do site:");
-    if (tentativa === null) return;
-    if ((await sha256Hex(tentativa)) === SENHA_ADMIN_HASH) {
-      storageSet(LOCAL_ADMIN_KEY, "true");
+logoTitulo.addEventListener("dblclick", async () => {
+  if (isAdmin()) {
+    if (confirm("Desativar o Modo Dono neste computador?")) {
+      localStorage.removeItem(LOCAL_ADMIN_KEY);
       atualizarBadgeAdmin();
       renderizarGaleria();
-      mostrarStatus("Modo Dono ativado!");
-    } else {
-      alert("Senha incorreta.");
+      mostrarStatus("Modo Dono desativado.");
     }
-  });
-}
+    return;
+  }
+  const tentativa = prompt("Digite a senha de dono do site:");
+  if (tentativa === null) return;
+  if ((await sha256Hex(tentativa)) === SENHA_ADMIN_HASH) {
+    localStorage.setItem(LOCAL_ADMIN_KEY, "true");
+    atualizarBadgeAdmin();
+    renderizarGaleria();
+    mostrarStatus("Modo Dono ativado!");
+  } else {
+    alert("Senha incorreta.");
+  }
+});
 
-if (btnAdminBadge) {
-  btnAdminBadge.addEventListener("click", () => {
-    if (confirm("Sair do Modo Dono neste computador?")) {
-      storageRemove(LOCAL_ADMIN_KEY);
-      atualizarBadgeAdmin();
-      renderizarGaleria();
-    }
-  });
-}
+btnAdminBadge.addEventListener("click", () => {
+  if (confirm("Sair do Modo Dono neste computador?")) {
+    localStorage.removeItem(LOCAL_ADMIN_KEY);
+    atualizarBadgeAdmin();
+    renderizarGaleria();
+  }
+});
 
 // Auth Tabs
-if (authTabLogin) {
-  authTabLogin.addEventListener("click", () => {
-    authTabLogin.classList.add("active");
-    authTabRegister.classList.remove("active");
-    formAuthLogin.hidden = false;
-    formAuthRegister.hidden = true;
-    authError.hidden = true;
-  });
-}
+authTabLogin.addEventListener("click", () => {
+  authTabLogin.classList.add("active");
+  authTabRegister.classList.remove("active");
+  formAuthLogin.hidden = false;
+  formAuthRegister.hidden = true;
+  authError.hidden = true;
+});
 
-if (authTabRegister) {
-  authTabRegister.addEventListener("click", () => {
-    authTabRegister.classList.add("active");
-    authTabLogin.classList.remove("active");
-    formAuthRegister.hidden = false;
-    formAuthLogin.hidden = true;
-    authError.hidden = true;
-  });
-}
+authTabRegister.addEventListener("click", () => {
+  authTabRegister.classList.add("active");
+  authTabLogin.classList.remove("active");
+  formAuthRegister.hidden = false;
+  formAuthLogin.hidden = true;
+  authError.hidden = true;
+});
 
 function showAuthError(msg) {
-  if (!authError) return;
   authError.textContent = msg;
   authError.hidden = false;
 }
 
 function salvarSessao(profile) {
-  const handleLimpo = normalizarHandle(profile.handle);
-  setSiteUnlocked(true);
   currentUser = {
-    id: profile.id || null,
-    handle: handleLimpo,
-    display_name: profile.display_name || handleLimpo,
+    id: profile.id,
+    handle: profile.handle,
+    display_name: profile.display_name,
     avatar_url: profile.avatar_url || "",
     banner_url: profile.banner_url || "",
   };
-  storageSet(LOCAL_ACCOUNT_KEY, JSON.stringify(currentUser));
+  localStorage.setItem(LOCAL_ACCOUNT_KEY, JSON.stringify(currentUser));
+  localStorage.setItem(LOCAL_SITE_UNLOCKED_KEY, "true");
 }
 
 function atualizarHeaderUsuario() {
   if (!currentUser) {
-    if (btnHeaderPerfil) btnHeaderPerfil.hidden = true;
+    btnHeaderPerfil.hidden = true;
     return;
   }
-  if (btnHeaderPerfil) btnHeaderPerfil.hidden = false;
+  btnHeaderPerfil.hidden = false;
   renderAvatarInto(headerAvatarWrap, currentUser);
-  if (headerUserLabel) headerUserLabel.textContent = `@${currentUser.handle}`;
-  if (uploadAuthorLabel) uploadAuthorLabel.textContent = `${currentUser.display_name} (@${currentUser.handle})`;
-  if (chatCurrentUser) chatCurrentUser.textContent = `${currentUser.display_name} (@${currentUser.handle})`;
-}
-
-function fecharPortoes() {
-  if (siteGate) siteGate.hidden = true;
-  if (authGate) authGate.hidden = true;
-  if (restoreGate) restoreGate.hidden = true;
-  document.body.classList.remove("gate-locked");
+  headerUserLabel.textContent = `@${currentUser.handle}`;
+  uploadAuthorLabel.textContent = `${currentUser.display_name} (@${currentUser.handle})`;
+  chatCurrentUser.textContent = `${currentUser.display_name} (@${currentUser.handle})`;
 }
 
 function iniciarSite() {
-  setSiteUnlocked(true);
-  fecharPortoes();
+  siteGate.hidden = true;
+  authGate.hidden = true;
+  document.body.classList.remove("gate-locked");
   atualizarBadgeAdmin();
   atualizarHeaderUsuario();
   atualizarBotaoNotif();
@@ -415,239 +361,187 @@ function iniciarSite() {
   }
 }
 
-function mostrarTelaLogin() {
-  if (currentUser && currentUser.handle) {
-    iniciarSite();
-    return;
-  }
-  document.body.classList.add("gate-locked");
-  if (siteGate) siteGate.hidden = true;
-  if (restoreGate) restoreGate.hidden = true;
-  if (authGate) authGate.hidden = false;
-  if (loginHandle) loginHandle.focus();
-}
-
-// Fecha os portões imediatamente se houver sessão salva
-(function preUnlockIfLoggedIn() {
-  const saved = storageGet(LOCAL_ACCOUNT_KEY);
-  if (!saved) return;
-  try {
-    const parsed = JSON.parse(saved);
-    const handleSalvo = parsed && normalizarHandle(parsed.handle);
-    if (handleSalvo) {
-      currentUser = { ...parsed, handle: handleSalvo };
-      fecharPortoes();
-      atualizarHeaderUsuario();
-    }
-  } catch {}
-})();
-
+// Boot: se já estiver logado na conta, pula senha do site E login!
 async function bootApp() {
-  const saved = storageGet(LOCAL_ACCOUNT_KEY);
+  const saved = localStorage.getItem(LOCAL_ACCOUNT_KEY);
   if (saved) {
     try {
       const parsed = JSON.parse(saved);
-      const handleSalvo = parsed && normalizarHandle(parsed.handle);
-      if (handleSalvo) {
-        currentUser = {
-          ...parsed,
-          handle: handleSalvo,
-        };
+      if (parsed && parsed.handle) {
+        currentUser = parsed;
         iniciarSite();
-
-        const { data, error } = await db
+        const { data } = await db
           .from(PROFILES_TABLE)
-          .select("id, handle, display_name, avatar_url, banner_url, status, deleted_at")
-          .eq("handle", handleSalvo)
+          .select("id, handle, display_name, avatar_url, banner_url, status")
+          .eq("handle", parsed.handle)
           .maybeSingle();
-
-        if (error) {
-          return;
-        }
-
-        if (!data) {
-          storageRemove(LOCAL_ACCOUNT_KEY);
+        if (data && (!data.status || data.status === "active")) {
+          salvarSessao(data);
+          atualizarHeaderUsuario();
+        } else if (data && data.status !== "active") {
+          localStorage.removeItem(LOCAL_ACCOUNT_KEY);
           currentUser = null;
-          mostrarTelaLogin();
-          showAuthError("Sua conta não foi encontrada. Entre novamente ou crie uma conta.");
-          return;
+          document.body.classList.add("gate-locked");
+          siteGate.hidden = true;
+          authGate.hidden = false;
+          loginHandle.focus();
         }
-
-        if (data.status === "deactivated" || data.status === "deleted") {
-          storageRemove(LOCAL_ACCOUNT_KEY);
-          currentUser = null;
-          mostrarTelaLogin();
-          showAuthError("Sua conta está desativada ou agendada para exclusão.");
-          return;
-        }
-
-        salvarSessao(data);
-        atualizarHeaderUsuario();
-        if (viewPerfil && !viewPerfil.hidden) renderizarMeuPerfil();
         return;
       }
     } catch {
-      storageRemove(LOCAL_ACCOUNT_KEY);
+      localStorage.removeItem(LOCAL_ACCOUNT_KEY);
     }
   }
 
+  if (localStorage.getItem(LOCAL_SITE_UNLOCKED_KEY) === "true") {
+    document.body.classList.add("gate-locked");
+    siteGate.hidden = true;
+    authGate.hidden = false;
+    loginHandle.focus();
+    return;
+  }
+
+  // Não logado -> pede a senha do site primeiro
   document.body.classList.add("gate-locked");
-  if (isSiteUnlocked()) {
-    if (siteGate) siteGate.hidden = true;
-    if (restoreGate) restoreGate.hidden = true;
-    if (authGate) authGate.hidden = false;
-    if (loginHandle) loginHandle.focus();
+  siteGate.hidden = false;
+  authGate.hidden = true;
+  inputSitePass.focus();
+}
+
+formSiteGate.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const digitada = inputSitePass.value.trim();
+  if ((await sha256Hex(digitada)) === SENHA_SITE_HASH) {
+    localStorage.setItem(LOCAL_SITE_UNLOCKED_KEY, "true");
+    siteGateError.hidden = true;
+    siteGate.hidden = true;
+    authGate.hidden = false;
+    loginHandle.focus();
   } else {
-    if (siteGate) siteGate.hidden = false;
-    if (authGate) authGate.hidden = true;
-    if (restoreGate) restoreGate.hidden = true;
-    if (inputSitePass) inputSitePass.focus();
+    siteGateError.hidden = false;
+    inputSitePass.value = "";
+    inputSitePass.focus();
   }
-}
+});
 
-if (formSiteGate) {
-  formSiteGate.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const digitada = inputSitePass.value.trim();
-    if ((await sha256Hex(digitada)) === SENHA_SITE_HASH) {
-      setSiteUnlocked(true);
-      siteGateError.hidden = true;
-      siteGate.hidden = true;
-      authGate.hidden = false;
-      loginHandle.focus();
+formAuthRegister.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  authError.hidden = true;
+  const displayName = sanitizeDisplayName(regDisplayName.value);
+  if (!hasVisibleText(displayName)) {
+    showAuthError("O nome de exibição não pode ficar vazio ou invisível.");
+    return;
+  }
+  const handle = normalizarHandle(regHandle.value);
+  const pass = regPass.value;
+
+  if (!displayName || handle.length < 2 || pass.length < 3) {
+    showAuthError("Preencha nome, @ (mín. 2 letras/números) e senha (mín. 3 caracteres).");
+    return;
+  }
+
+  // Se existir uma conta deletada há 7+ dias com esse @, remove para liberar o username
+  const { data: oldAcc } = await db
+    .from(PROFILES_TABLE)
+    .select("id, status, deleted_at")
+    .eq("handle", handle)
+    .maybeSingle();
+  if (oldAcc && oldAcc.status === "deleted" && isPastSevenDays(oldAcc.deleted_at)) {
+    await db.from(PROFILES_TABLE).delete().eq("id", oldAcc.id);
+  }
+
+  const password_hash = await sha256Hex(pass);
+  const { data, error } = await db
+    .from(PROFILES_TABLE)
+    .insert({ handle, display_name: displayName, password_hash, status: "active" })
+    .select("id, handle, display_name, avatar_url, banner_url")
+    .single();
+
+  if (error) {
+    if (String(error.message).toLowerCase().includes("duplicate") || error.code === "23505") {
+      showAuthError("Esse @ já está em uso. Escolha outro.");
     } else {
-      siteGateError.hidden = false;
-      inputSitePass.value = "";
-      inputSitePass.focus();
+      showAuthError(`Erro ao criar conta: ${error.message}`);
     }
-  });
-}
+    return;
+  }
 
-if (formAuthRegister) {
-  formAuthRegister.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (authError) authError.hidden = true;
-    const displayName = sanitizeDisplayName(regDisplayName.value);
-    if (!hasVisibleText(displayName)) {
-      showAuthError("O nome de exibição não pode ficar vazio ou invisível.");
-      return;
-    }
-    const handle = normalizarHandle(regHandle.value);
-    const pass = regPass.value;
+  salvarSessao(data);
+  iniciarSite();
+});
 
-    if (!displayName || handle.length < 2 || pass.length < 3) {
-      showAuthError("Preencha nome, @ (mín. 2 letras/números) e senha (mín. 3 caracteres).");
-      return;
-    }
+formAuthLogin.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  authError.hidden = true;
+  const handle = normalizarHandle(loginHandle.value);
+  const pass = loginPass.value;
+  if (!handle || !pass) return;
 
-    const { data: oldAcc } = await db
-      .from(PROFILES_TABLE)
-      .select("id, status, deleted_at")
-      .eq("handle", handle)
-      .maybeSingle();
-    if (oldAcc && oldAcc.status === "deleted" && isPastSevenDays(oldAcc.deleted_at)) {
-      await db.from(PROFILES_TABLE).delete().eq("id", oldAcc.id);
-    }
+  const password_hash = await sha256Hex(pass);
+  const { data, error } = await db
+    .from(PROFILES_TABLE)
+    .select("id, handle, display_name, avatar_url, banner_url, password_hash, status, deleted_at")
+    .eq("handle", handle)
+    .maybeSingle();
 
-    const password_hash = await sha256Hex(pass);
-    const { data, error } = await db
-      .from(PROFILES_TABLE)
-      .insert({ handle, display_name: displayName, password_hash, status: "active" })
-      .select("id, handle, display_name, avatar_url, banner_url")
-      .single();
+  if (error) {
+    showAuthError(`Erro ao entrar: ${error.message}`);
+    return;
+  }
+  if (!data) {
+    showAuthError("@ ou senha incorretos.");
+    return;
+  }
+  if (data.status === "deleted" && isPastSevenDays(data.deleted_at)) {
+    await db.from(PROFILES_TABLE).delete().eq("id", data.id);
+    showAuthError("Essa conta foi apagada definitivamente após 7 dias.");
+    return;
+  }
+  if (data.password_hash !== password_hash) {
+    showAuthError("@ ou senha incorretos.");
+    return;
+  }
+  if (data.status === "deactivated") {
+    pendingRestoreProfile = data;
+    authGate.hidden = true;
+    restoreTitle.textContent = "Conta desativada";
+    restoreDesc.textContent = `A conta @${data.handle} está desativada. Deseja restaurá-la agora?`;
+    restoreGate.hidden = false;
+    return;
+  }
+  if (data.status === "deleted") {
+    const left = daysLeftForDeletion(data.deleted_at);
+    pendingRestoreProfile = data;
+    authGate.hidden = true;
+    restoreTitle.textContent = "Conta marcada para exclusão";
+    restoreDesc.textContent = `A conta @${data.handle} será apagada definitivamente em ${left} dia(s). Deseja restaurar agora?`;
+    restoreGate.hidden = false;
+    return;
+  }
 
-    if (error) {
-      if (String(error.message).toLowerCase().includes("duplicate") || error.code === "23505") {
-        showAuthError("Esse @ já está em uso. Escolha outro.");
-      } else {
-        showAuthError(`Erro ao criar conta: ${error.message}`);
-      }
-      return;
-    }
+  salvarSessao(data);
+  iniciarSite();
+});
 
-    formAuthRegister.reset();
-    salvarSessao(data || { handle, display_name: displayName });
-    iniciarSite();
-  });
-}
-
-if (formAuthLogin) {
-  formAuthLogin.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (authError) authError.hidden = true;
-    const handle = normalizarHandle(loginHandle.value);
-    const pass = loginPass.value;
-    if (!handle || !pass) return;
-
-    const password_hash = await sha256Hex(pass);
-    const { data, error } = await db
-      .from(PROFILES_TABLE)
-      .select("id, handle, display_name, avatar_url, banner_url, password_hash, status, deleted_at")
-      .eq("handle", handle)
-      .maybeSingle();
-
-    if (error) {
-      showAuthError(`Erro ao entrar: ${error.message}`);
-      return;
-    }
-    if (!data) {
-      showAuthError("@ ou senha incorretos.");
-      return;
-    }
-    if (data.status === "deleted" && isPastSevenDays(data.deleted_at)) {
-      await db.from(PROFILES_TABLE).delete().eq("id", data.id);
-      showAuthError("Essa conta foi apagada definitivamente após 7 dias.");
-      return;
-    }
-    if (data.password_hash !== password_hash) {
-      showAuthError("@ ou senha incorretos.");
-      return;
-    }
-    if (data.status === "deactivated") {
-      pendingRestoreProfile = data;
-      authGate.hidden = true;
-      restoreTitle.textContent = "Conta desativada";
-      restoreDesc.textContent = `A conta @${data.handle} está desativada. Deseja restaurá-la agora?`;
-      restoreGate.hidden = false;
-      return;
-    }
-    if (data.status === "deleted") {
-      const left = daysLeftForDeletion(data.deleted_at);
-      pendingRestoreProfile = data;
-      authGate.hidden = true;
-      restoreTitle.textContent = "Conta marcada para exclusão";
-      restoreDesc.textContent = `A conta @${data.handle} será apagada definitivamente em ${left} dia(s). Deseja restaurar agora?`;
-      restoreGate.hidden = false;
-      return;
-    }
-
-    formAuthLogin.reset();
-    salvarSessao(data);
-    iniciarSite();
-  });
-}
-
-if (btnLogoutAccount) {
-  btnLogoutAccount.addEventListener("click", () => {
-    if (!confirm("Sair da sua conta?")) return;
-    storageRemove(LOCAL_ACCOUNT_KEY);
-    currentUser = null;
-    activeDmPeer = null;
-    location.reload();
-  });
-}
+btnLogoutAccount.addEventListener("click", () => {
+  if (!confirm("Sair da sua conta?")) return;
+  localStorage.removeItem(LOCAL_ACCOUNT_KEY);
+  currentUser = null;
+  activeDmPeer = null;
+  location.reload();
+});
 
 // Navigation Tabs
 function ativarAba(aba) {
   abaAtual = aba;
-  if (tabHome) tabHome.classList.toggle("active", aba === "home");
-  if (tabChat) tabChat.classList.toggle("active", aba === "chat");
-  if (tabPerfil) tabPerfil.classList.toggle("active", aba === "perfil");
+  tabHome.classList.toggle("active", aba === "home");
+  tabChat.classList.toggle("active", aba === "chat");
+  tabPerfil.classList.toggle("active", aba === "perfil");
 
-  if (viewHome) viewHome.hidden = aba !== "home";
-  if (viewChat) viewChat.hidden = aba !== "chat";
-  if (viewPerfil) viewPerfil.hidden = aba !== "perfil";
-  if (btnAbrirUpload) btnAbrirUpload.hidden = aba !== "home";
+  viewHome.hidden = aba !== "home";
+  viewChat.hidden = aba !== "chat";
+  viewPerfil.hidden = aba !== "perfil";
+  btnAbrirUpload.hidden = aba !== "home";
 
   if (aba === "chat") {
     atualizarHeaderUsuario();
@@ -660,10 +554,10 @@ function ativarAba(aba) {
   }
 }
 
-if (tabHome) tabHome.addEventListener("click", () => ativarAba("home"));
-if (tabChat) tabChat.addEventListener("click", () => ativarAba("chat"));
-if (tabPerfil) tabPerfil.addEventListener("click", () => ativarAba("perfil"));
-if (btnHeaderPerfil) btnHeaderPerfil.addEventListener("click", () => ativarAba("perfil"));
+tabHome.addEventListener("click", () => ativarAba("home"));
+tabChat.addEventListener("click", () => ativarAba("chat"));
+tabPerfil.addEventListener("click", () => ativarAba("perfil"));
+btnHeaderPerfil.addEventListener("click", () => ativarAba("perfil"));
 
 // Home Gallery
 async function carregarArquivos() {
@@ -673,12 +567,12 @@ async function carregarArquivos() {
     .order("created_at", { ascending: false });
 
   if (error) {
-    if (galeria) galeria.innerHTML = `<p class="empty">Erro ao carregar arquivos: ${escapeHtml(error.message)}</p>`;
+    galeria.innerHTML = `<p class="empty">Erro ao carregar arquivos: ${escapeHtml(error.message)}</p>`;
     return;
   }
   todosArquivos = data || [];
   renderizarGaleria();
-  if (viewPerfil && !viewPerfil.hidden) renderizarMeuPerfil();
+  if (!viewPerfil.hidden) renderizarMeuPerfil();
 }
 
 function extrairHandleDeAutor(authorStr = "") {
@@ -687,9 +581,8 @@ function extrairHandleDeAutor(authorStr = "") {
 }
 
 function renderizarGaleria() {
-  if (!galeria) return;
-  const termo = inputBusca ? inputBusca.value.trim().toLowerCase() : "";
-  const tipoSelecionado = filtroTipo ? filtroTipo.value : "todos";
+  const termo = inputBusca.value.trim().toLowerCase();
+  const tipoSelecionado = filtroTipo.value;
   const meusTokens = getMeusTokens();
   const souAdmin = isAdmin();
 
@@ -811,79 +704,73 @@ async function excluirArquivo(item, btn) {
 }
 
 // Upload modal
-if (btnAbrirUpload) btnAbrirUpload.addEventListener("click", () => { atualizarHeaderUsuario(); modalUpload.hidden = false; });
-if (btnFecharModal) btnFecharModal.addEventListener("click", () => { modalUpload.hidden = true; });
-if (btnFecharLightbox) btnFecharLightbox.addEventListener("click", () => { lightbox.hidden = true; });
-if (lightbox) lightbox.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.hidden = true; });
-if (inputArquivo) {
-  inputArquivo.addEventListener("change", () => {
-    const file = inputArquivo.files[0];
-    if (file) labelArquivo.textContent = `${file.name} (${formatarTamanho(file.size)})`;
-  });
-}
-if (dropzone) {
-  dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
-  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-  dropzone.addEventListener("drop", (e) => {
-    e.preventDefault(); dropzone.classList.remove("dragover");
-    if (e.dataTransfer.files.length > 0) {
-      inputArquivo.files = e.dataTransfer.files;
-      labelArquivo.textContent = `${e.dataTransfer.files[0].name} (${formatarTamanho(e.dataTransfer.files[0].size)})`;
-    }
-  });
-}
+btnAbrirUpload.addEventListener("click", () => { atualizarHeaderUsuario(); modalUpload.hidden = false; });
+btnFecharModal.addEventListener("click", () => { modalUpload.hidden = true; });
+btnFecharLightbox.addEventListener("click", () => { lightbox.hidden = true; });
+lightbox.addEventListener("click", (e) => { if (e.target === lightbox) lightbox.hidden = true; });
+inputArquivo.addEventListener("change", () => {
+  const file = inputArquivo.files[0];
+  if (file) labelArquivo.textContent = `${file.name} (${formatarTamanho(file.size)})`;
+});
+dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+dropzone.addEventListener("drop", (e) => {
+  e.preventDefault(); dropzone.classList.remove("dragover");
+  if (e.dataTransfer.files.length > 0) {
+    inputArquivo.files = e.dataTransfer.files;
+    labelArquivo.textContent = `${e.dataTransfer.files[0].name} (${formatarTamanho(e.dataTransfer.files[0].size)})`;
+  }
+});
 
-if (formUpload) {
-  formUpload.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const file = inputArquivo.files[0];
-    if (!file || !currentUser) return;
-    btnEnviar.disabled = true;
-    progressoTexto.hidden = false;
-    progressoTexto.textContent = "Enviando arquivo...";
+formUpload.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const file = inputArquivo.files[0];
+  if (!file || !currentUser) return;
+  btnEnviar.disabled = true;
+  progressoTexto.hidden = false;
+  progressoTexto.textContent = "Enviando arquivo...";
 
-    try {
-      const ext = file.name.includes(".") ? file.name.split(".").pop() : "bin";
-      const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-      const deleteToken = gerarTokenSeguro();
-      const { error: upErr } = await db.storage.from(BUCKET_NAME).upload(path, file, { cacheControl: "3600", upsert: false });
-      if (upErr) throw upErr;
-      const { data: urlData } = db.storage.from(BUCKET_NAME).getPublicUrl(path);
+  try {
+    const ext = file.name.includes(".") ? file.name.split(".").pop() : "bin";
+    const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+    const deleteToken = gerarTokenSeguro();
+    const { error: upErr } = await db.storage.from(BUCKET_NAME).upload(path, file, { cacheControl: "3600", upsert: false });
+    if (upErr) throw upErr;
+    const { data: urlData } = db.storage.from(BUCKET_NAME).getPublicUrl(path);
 
-      const authorFormatted = `${currentUser.display_name} (@${currentUser.handle})`;
-      const { data: ins, error: dbErr } = await db
-        .from(TABLE_NAME)
-        .insert({
-          title: inputTitulo.value.trim(),
-          author: authorFormatted,
-          description: inputDescricao.value.trim(),
-          file_name: file.name,
-          file_url: urlData.publicUrl,
-          mime_type: file.type,
-          file_size: file.size,
-          delete_token: deleteToken,
-        })
-        .select("id")
-        .single();
+    const authorFormatted = `${currentUser.display_name} (@${currentUser.handle})`;
+    const { data: ins, error: dbErr } = await db
+      .from(TABLE_NAME)
+      .insert({
+        title: inputTitulo.value.trim(),
+        author: authorFormatted,
+        description: inputDescricao.value.trim(),
+        file_name: file.name,
+        file_url: urlData.publicUrl,
+        mime_type: file.type,
+        file_size: file.size,
+        delete_token: deleteToken,
+      })
+      .select("id")
+      .single();
 
-      if (dbErr) throw dbErr;
-      if (ins && ins.id !== undefined) salvarMeuToken(ins.id, deleteToken);
-      formUpload.reset();
-      labelArquivo.textContent = "Clique ou arraste um arquivo (MP4, MP3, PNG, JPG, etc.)";
-      modalUpload.hidden = true;
-      mostrarStatus("Arquivo publicado!");
-      await carregarArquivos();
-    } catch (err) {
-      alert(`Falha ao enviar: ${err.message}`);
-    } finally {
-      btnEnviar.disabled = false;
-      progressoTexto.hidden = true;
-    }
-  });
-}
+    if (dbErr) throw dbErr;
+    if (ins && ins.id !== undefined) salvarMeuToken(ins.id, deleteToken);
+    formUpload.reset();
+    labelArquivo.textContent = "Clique ou arraste um arquivo (MP4, MP3, PNG, JPG, etc.)";
+    modalUpload.hidden = true;
+    mostrarStatus("Arquivo publicado!");
+    await carregarArquivos();
+  } catch (err) {
+    alert(`Falha ao enviar: ${err.message}`);
+  } finally {
+    btnEnviar.disabled = false;
+    progressoTexto.hidden = true;
+  }
+});
 
-if (inputBusca) inputBusca.addEventListener("input", renderizarGaleria);
-if (filtroTipo) filtroTipo.addEventListener("change", renderizarGaleria);
+inputBusca.addEventListener("input", renderizarGaleria);
+filtroTipo.addEventListener("change", renderizarGaleria);
 
 // Single media playback
 document.addEventListener("play", (e) => {
@@ -896,26 +783,22 @@ document.addEventListener("play", (e) => {
 }, true);
 
 // Chat sub-tabs
-if (chatSubUniversal) {
-  chatSubUniversal.addEventListener("click", () => {
-    chatSubAba = "universal";
-    chatSubUniversal.classList.add("active");
-    chatSubDm.classList.remove("active");
-    chatRoomUniversal.hidden = false;
-    chatRoomDm.hidden = true;
-  });
-}
+chatSubUniversal.addEventListener("click", () => {
+  chatSubAba = "universal";
+  chatSubUniversal.classList.add("active");
+  chatSubDm.classList.remove("active");
+  chatRoomUniversal.hidden = false;
+  chatRoomDm.hidden = true;
+});
 
-if (chatSubDm) {
-  chatSubDm.addEventListener("click", () => {
-    chatSubAba = "dm";
-    chatSubDm.classList.add("active");
-    chatSubUniversal.classList.remove("active");
-    chatRoomUniversal.hidden = true;
-    chatRoomDm.hidden = false;
-    carregarDmResumo();
-  });
-}
+chatSubDm.addEventListener("click", () => {
+  chatSubAba = "dm";
+  chatSubDm.classList.add("active");
+  chatSubUniversal.classList.remove("active");
+  chatRoomUniversal.hidden = true;
+  chatRoomDm.hidden = false;
+  carregarDmResumo();
+});
 
 // Chat Universal
 async function carregarMensagensChat() {
@@ -925,7 +808,7 @@ async function carregarMensagensChat() {
     .order("created_at", { ascending: true });
 
   if (error) {
-    if (chatMessages) chatMessages.innerHTML = `<p class="empty">Erro ao carregar mensagens. Verifique se a tabela <strong>${CHAT_TABLE}</strong> existe no Supabase.</p>`;
+    chatMessages.innerHTML = `<p class="empty">Erro ao carregar mensagens. Verifique se a tabela <strong>${CHAT_TABLE}</strong> existe no Supabase (e se rodou o SQL v11).</p>`;
     return;
   }
   todasMensagensChat = data || [];
@@ -939,7 +822,6 @@ function limparNomeExibicao(authorStr = "") {
 }
 
 function renderizarMensagensChat() {
-  if (!chatMessages) return;
   const meusTokens = getMeusChatTokens();
   const souAdmin = isAdmin();
   const myTag = currentUser ? `${currentUser.display_name} (@${currentUser.handle})` : "";
@@ -982,6 +864,7 @@ function renderizarMensagensChat() {
     group.className = `msg-group ${isMe ? "me" : "other"}${isGrouped ? " compact" : ""}`;
     group.dataset.msgId = String(msg.id);
 
+    // Coluna do avatar (só mostra foto na 1ª mensagem do bloco do autor)
     const avCol = document.createElement("div");
     avCol.className = "msg-avatar-col";
     if (!isGrouped) {
@@ -1007,6 +890,7 @@ function renderizarMensagensChat() {
     const body = document.createElement("div");
     body.className = "msg-body";
 
+    // Nome + Horário só na 1ª mensagem do bloco do autor (igual Discord)
     if (!isGrouped) {
       const headerRow = document.createElement("div");
       headerRow.className = "msg-header-row";
@@ -1162,72 +1046,71 @@ async function excluirMensagemChat(msg, btn) {
   }
 }
 
-if (formChatSend) {
-  formChatSend.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!currentUser) return;
-    const content = inputChatMessage.value.trim();
-    const fileToUpload = pendingGlobalFile;
-    if (!content && !fileToUpload) return;
+formChatSend.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!currentUser) return;
+  const content = inputChatMessage.value.trim();
+  const fileToUpload = pendingGlobalFile;
+  if (!content && !fileToUpload) return;
 
-    const author = `${currentUser.display_name} (@${currentUser.handle})`;
-    const deleteToken = gerarTokenSeguro();
-    const tempId = "tmp-" + Date.now();
-    const replySnap = replyingGlobal ? { ...replyingGlobal } : null;
+  const author = `${currentUser.display_name} (@${currentUser.handle})`;
+  const deleteToken = gerarTokenSeguro();
+  const tempId = "tmp-" + Date.now();
+  const replySnap = replyingGlobal ? { ...replyingGlobal } : null;
 
-    const optimisticMsg = {
-      id: tempId,
+  // Envio otimista: aparece na hora sem esperar o servidor
+  const optimisticMsg = {
+    id: tempId,
+    author,
+    content: content || (fileToUpload ? fileToUpload.name : ""),
+    created_at: new Date().toISOString(),
+    edited: false,
+    reactions: {},
+    reply_to_id: replySnap ? replySnap.id : null,
+    reply_to_author: replySnap ? replySnap.author : null,
+    reply_to_content: replySnap ? replySnap.content : null,
+    attachment_url: fileToUpload ? URL.createObjectURL(fileToUpload) : null,
+    attachment_name: fileToUpload ? fileToUpload.name : null,
+    attachment_mime: fileToUpload ? fileToUpload.type : null,
+  };
+  todasMensagensChat.push(optimisticMsg);
+  renderizarMensagensChat();
+
+  inputChatMessage.value = "";
+  pendingGlobalFile = null;
+  inputChatFile.value = "";
+  renderAttachPreview(globalAttachPreview, null);
+  replyingGlobal = null;
+  globalReplyBar.hidden = true;
+  inputChatMessage.focus();
+
+  try {
+    let attData = null;
+    if (fileToUpload) attData = await uploadChatAttachment(fileToUpload);
+    const payload = {
       author,
-      content: content || (fileToUpload ? fileToUpload.name : ""),
-      created_at: new Date().toISOString(),
-      edited: false,
-      reactions: {},
-      reply_to_id: replySnap ? replySnap.id : null,
-      reply_to_author: replySnap ? replySnap.author : null,
-      reply_to_content: replySnap ? replySnap.content : null,
-      attachment_url: fileToUpload ? URL.createObjectURL(fileToUpload) : null,
-      attachment_name: fileToUpload ? fileToUpload.name : null,
-      attachment_mime: fileToUpload ? fileToUpload.type : null,
+      content: content || (attData ? attData.name : ""),
+      delete_token: deleteToken,
+      attachment_url: attData ? attData.url : null,
+      attachment_name: attData ? attData.name : null,
+      attachment_mime: attData ? attData.mime : null,
     };
-    todasMensagensChat.push(optimisticMsg);
-    renderizarMensagensChat();
-
-    inputChatMessage.value = "";
-    pendingGlobalFile = null;
-    inputChatFile.value = "";
-    renderAttachPreview(globalAttachPreview, null);
-    replyingGlobal = null;
-    globalReplyBar.hidden = true;
-    inputChatMessage.focus();
-
-    try {
-      let attData = null;
-      if (fileToUpload) attData = await uploadChatAttachment(fileToUpload);
-      const payload = {
-        author,
-        content: content || (attData ? attData.name : ""),
-        delete_token: deleteToken,
-        attachment_url: attData ? attData.url : null,
-        attachment_name: attData ? attData.name : null,
-        attachment_mime: attData ? attData.mime : null,
-      };
-      if (replySnap) {
-        payload.reply_to_id = replySnap.id;
-        payload.reply_to_author = replySnap.author;
-        payload.reply_to_content = replySnap.content;
-      }
-      const { data: ins, error } = await db.from(CHAT_TABLE).insert(payload).select("id").single();
-      if (error) throw error;
-      if (ins && ins.id !== undefined) salvarMeuChatToken(ins.id, deleteToken);
-      emitirNotificacao("chat", `Chat • ${currentUser.display_name}`, payload.content);
-      await carregarMensagensChat();
-    } catch (err) {
-      todasMensagensChat = todasMensagensChat.filter((m) => m.id !== tempId);
-      renderizarMensagensChat();
-      alert(`Falha ao enviar: ${err.message}`);
+    if (replySnap) {
+      payload.reply_to_id = replySnap.id;
+      payload.reply_to_author = replySnap.author;
+      payload.reply_to_content = replySnap.content;
     }
-  });
-}
+    const { data: ins, error } = await db.from(CHAT_TABLE).insert(payload).select("id").single();
+    if (error) throw error;
+    if (ins && ins.id !== undefined) salvarMeuChatToken(ins.id, deleteToken);
+    emitirNotificacao("chat", `Chat • ${currentUser.display_name}`, payload.content);
+    await carregarMensagensChat();
+  } catch (err) {
+    todasMensagensChat = todasMensagensChat.filter((m) => m.id !== tempId);
+    renderizarMensagensChat();
+    alert(`Falha ao enviar: ${err.message}`);
+  }
+});
 
 function iniciarRealtimeChat() {
   if (chatRealtimeIniciado) return;
@@ -1246,47 +1129,45 @@ document.addEventListener("keydown", (e) => {
   if (e.key === ";" || e.key === "/") {
     e.preventDefault();
     if (chatSubAba === "universal") inputChatMessage.focus();
-    else if (dmActiveChat && !dmActiveChat.hidden) inputDmMessage.focus();
+    else if (!dmActiveChat.hidden) inputDmMessage.focus();
   }
 });
 
 // DM System
-if (formDmSearch) {
-  formDmSearch.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const handle = normalizarHandle(inputDmSearch.value);
-    if (!handle || !currentUser) return;
-    if (handle === currentUser.handle) {
-      dmSearchResult.innerHTML = '<span>Esse é o seu próprio @.</span>';
-      dmSearchResult.hidden = false;
-      return;
-    }
-
-    const { data: target } = await db
-      .from(PROFILES_TABLE)
-      .select("handle, display_name, avatar_url")
-      .eq("handle", handle)
-      .maybeSingle();
-
-    if (!target) {
-      dmSearchResult.innerHTML = '<span>Usuário não encontrado.</span>';
-      dmSearchResult.hidden = false;
-      return;
-    }
-
-    dmSearchResult.innerHTML = `
-      <div class="dm-item-user">
-        <div>
-          <div class="dm-item-name">${escapeHtml(target.display_name)}</div>
-          <div class="dm-item-handle">@${escapeHtml(target.handle)}</div>
-        </div>
-      </div>
-      <button type="button" id="btnSendDmReq" class="btn-primary btn-small">Pedir chat</button>
-    `;
+formDmSearch.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const handle = normalizarHandle(inputDmSearch.value);
+  if (!handle || !currentUser) return;
+  if (handle === currentUser.handle) {
+    dmSearchResult.innerHTML = '<span>Esse é o seu próprio @.</span>';
     dmSearchResult.hidden = false;
-    document.getElementById("btnSendDmReq").addEventListener("click", () => enviarPedidoDm(target.handle));
-  });
-}
+    return;
+  }
+
+  const { data: target } = await db
+    .from(PROFILES_TABLE)
+    .select("handle, display_name, avatar_url")
+    .eq("handle", handle)
+    .maybeSingle();
+
+  if (!target) {
+    dmSearchResult.innerHTML = '<span>Usuário não encontrado.</span>';
+    dmSearchResult.hidden = false;
+    return;
+  }
+
+  dmSearchResult.innerHTML = `
+    <div class="dm-item-user">
+      <div>
+        <div class="dm-item-name">${escapeHtml(target.display_name)}</div>
+        <div class="dm-item-handle">@${escapeHtml(target.handle)}</div>
+      </div>
+    </div>
+    <button type="button" id="btnSendDmReq" class="btn-primary btn-small">Pedir chat</button>
+  `;
+  dmSearchResult.hidden = false;
+  document.getElementById("btnSendDmReq").addEventListener("click", () => enviarPedidoDm(target.handle));
+});
 
 async function enviarPedidoDm(toHandle) {
   if (!currentUser || !toHandle || toHandle === currentUser.handle) return;
@@ -1332,13 +1213,11 @@ async function carregarDmResumo() {
   const incomingPending = (reqs || []).filter((r) => r.to_handle === currentUser.handle && r.status === "pending");
   const accepted = (reqs || []).filter((r) => r.status === "accepted");
 
-  if (dmBadgeCount) {
-    if (incomingPending.length > 0) {
-      dmBadgeCount.textContent = String(incomingPending.length);
-      dmBadgeCount.hidden = false;
-    } else {
-      dmBadgeCount.hidden = true;
-    }
+  if (incomingPending.length > 0) {
+    dmBadgeCount.textContent = String(incomingPending.length);
+    dmBadgeCount.hidden = false;
+  } else {
+    dmBadgeCount.hidden = true;
   }
 
   const handles = new Set();
@@ -1354,89 +1233,85 @@ async function carregarDmResumo() {
     (profs || []).forEach((p) => { profilesMap[p.handle] = p; });
   }
 
-  if (dmPendingList) {
-    if (incomingPending.length === 0) {
-      dmPendingList.innerHTML = '<p class="dm-empty">Nenhum pedido pendente.</p>';
-    } else {
-      dmPendingList.innerHTML = "";
-      incomingPending.forEach((r) => {
-        const p = profilesMap[r.from_handle] || { handle: r.from_handle, display_name: r.from_handle };
-        const el = document.createElement("div");
-        el.className = "dm-item";
-        el.innerHTML = `
-          <div class="dm-item-user">
-            <div>
-              <div class="dm-item-name">${escapeHtml(p.display_name)}</div>
-              <div class="dm-item-handle">@${escapeHtml(p.handle)}</div>
-            </div>
+  // Pending
+  if (incomingPending.length === 0) {
+    dmPendingList.innerHTML = '<p class="dm-empty">Nenhum pedido pendente.</p>';
+  } else {
+    dmPendingList.innerHTML = "";
+    incomingPending.forEach((r) => {
+      const p = profilesMap[r.from_handle] || { handle: r.from_handle, display_name: r.from_handle };
+      const el = document.createElement("div");
+      el.className = "dm-item";
+      el.innerHTML = `
+        <div class="dm-item-user">
+          <div>
+            <div class="dm-item-name">${escapeHtml(p.display_name)}</div>
+            <div class="dm-item-handle">@${escapeHtml(p.handle)}</div>
           </div>
-          <div class="dm-req-actions">
-            <button type="button" class="btn-primary btn-small btn-acc">Aceitar</button>
-            <button type="button" class="btn-danger btn-small btn-rej">Recusar</button>
-          </div>
-        `;
-        el.querySelector(".btn-acc").addEventListener("click", async () => {
-          await db.from(DM_REQ_TABLE).update({ status: "accepted" }).eq("id", r.id);
-          await carregarDmResumo();
-        });
-        el.querySelector(".btn-rej").addEventListener("click", async () => {
-          await db.from(DM_REQ_TABLE).delete().eq("id", r.id);
-          await carregarDmResumo();
-        });
-        dmPendingList.appendChild(el);
+        </div>
+        <div class="dm-req-actions">
+          <button type="button" class="btn-primary btn-small btn-acc">Aceitar</button>
+          <button type="button" class="btn-danger btn-small btn-rej">Recusar</button>
+        </div>
+      `;
+      el.querySelector(".btn-acc").addEventListener("click", async () => {
+        await db.from(DM_REQ_TABLE).update({ status: "accepted" }).eq("id", r.id);
+        await carregarDmResumo();
       });
-    }
+      el.querySelector(".btn-rej").addEventListener("click", async () => {
+        await db.from(DM_REQ_TABLE).delete().eq("id", r.id);
+        await carregarDmResumo();
+      });
+      dmPendingList.appendChild(el);
+    });
   }
 
-  if (dmFriendsList) {
-    if (accepted.length === 0) {
-      dmFriendsList.innerHTML = '<p class="dm-empty">Nenhuma conversa ainda.</p>';
-    } else {
-      dmFriendsList.innerHTML = "";
-      accepted.forEach((r) => {
-        const peerHandle = r.from_handle === currentUser.handle ? r.to_handle : r.from_handle;
-        const p = profilesMap[peerHandle] || { handle: peerHandle, display_name: peerHandle };
-        const el = document.createElement("div");
-        el.className = `dm-item clickable ${activeDmPeer && activeDmPeer.handle === peerHandle ? "active" : ""}`;
-        const av = document.createElement("span");
-        av.className = "avatar-sm";
-        renderAvatarInto(av, p);
-        el.innerHTML = `
-          <div class="dm-item-user">
-            <div class="av-slot"></div>
-            <div>
-              <div class="dm-item-name">${escapeHtml(p.display_name)}</div>
-              <div class="dm-item-handle">@${escapeHtml(p.handle)}</div>
-            </div>
+  // Accepted friends
+  if (accepted.length === 0) {
+    dmFriendsList.innerHTML = '<p class="dm-empty">Nenhuma conversa ainda.</p>';
+  } else {
+    dmFriendsList.innerHTML = "";
+    accepted.forEach((r) => {
+      const peerHandle = r.from_handle === currentUser.handle ? r.to_handle : r.from_handle;
+      const p = profilesMap[peerHandle] || { handle: peerHandle, display_name: peerHandle };
+      const el = document.createElement("div");
+      el.className = `dm-item clickable ${activeDmPeer && activeDmPeer.handle === peerHandle ? "active" : ""}`;
+      const av = document.createElement("span");
+      av.className = "avatar-sm";
+      renderAvatarInto(av, p);
+      el.innerHTML = `
+        <div class="dm-item-user">
+          <div class="av-slot"></div>
+          <div>
+            <div class="dm-item-name">${escapeHtml(p.display_name)}</div>
+            <div class="dm-item-handle">@${escapeHtml(p.handle)}</div>
           </div>
-        `;
-        el.querySelector(".av-slot").appendChild(av);
-        el.addEventListener("click", () => abrirConversaDm(p));
-        dmFriendsList.appendChild(el);
-      });
-    }
+        </div>
+      `;
+      el.querySelector(".av-slot").appendChild(av);
+      el.addEventListener("click", () => abrirConversaDm(p));
+      dmFriendsList.appendChild(el);
+    });
   }
 }
 
 async function abrirConversaDm(peerProfile) {
   activeDmPeer = peerProfile;
-  if (dmEmptyState) dmEmptyState.hidden = true;
-  if (dmActiveChat) dmActiveChat.hidden = false;
+  dmEmptyState.hidden = true;
+  dmActiveChat.hidden = false;
   renderAvatarInto(dmPeerAvatar, peerProfile);
-  if (dmPeerName) dmPeerName.textContent = peerProfile.display_name;
-  if (dmPeerHandle) dmPeerHandle.textContent = `@${peerProfile.handle}`;
+  dmPeerName.textContent = peerProfile.display_name;
+  dmPeerHandle.textContent = `@${peerProfile.handle}`;
   await carregarMensagensDm();
   await carregarDmResumo();
 }
 
-if (btnDmViewProfile) {
-  btnDmViewProfile.addEventListener("click", () => {
-    if (activeDmPeer) abrirPerfilUsuario(activeDmPeer.handle);
-  });
-}
+btnDmViewProfile.addEventListener("click", () => {
+  if (activeDmPeer) abrirPerfilUsuario(activeDmPeer.handle);
+});
 
 function renderizarMensagensDm() {
-  if (!currentUser || !activeDmPeer || !dmMessages) return;
+  if (!currentUser || !activeDmPeer) return;
   const data = dmMessagesCache || [];
   if (data.length === 0) {
     dmMessages.innerHTML = '<p class="empty">Mande a primeira mensagem privada!</p>';
@@ -1662,78 +1537,76 @@ async function carregarMensagensDm() {
   renderizarMensagensDm();
 }
 
-if (formDmSend) {
-  formDmSend.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!currentUser || !activeDmPeer) return;
-    const content = inputDmMessage.value.trim();
-    const fileToUpload = pendingDmFile;
-    if (!content && !fileToUpload) return;
+formDmSend.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!currentUser || !activeDmPeer) return;
+  const content = inputDmMessage.value.trim();
+  const fileToUpload = pendingDmFile;
+  if (!content && !fileToUpload) return;
 
-    const replySnap = replyingDm ? { ...replyingDm } : null;
-    const tempId = "dm-tmp-" + Date.now();
-    const optimisticDm = {
-      id: tempId,
+  const replySnap = replyingDm ? { ...replyingDm } : null;
+  const tempId = "dm-tmp-" + Date.now();
+  const optimisticDm = {
+    id: tempId,
+    from_handle: currentUser.handle,
+    to_handle: activeDmPeer.handle,
+    content: content || (fileToUpload ? fileToUpload.name : ""),
+    created_at: new Date().toISOString(),
+    edited: false,
+    reactions: {},
+    reply_to_id: replySnap ? replySnap.id : null,
+    reply_to_author: replySnap ? replySnap.author : null,
+    reply_to_content: replySnap ? replySnap.content : null,
+    attachment_url: fileToUpload ? URL.createObjectURL(fileToUpload) : null,
+    attachment_name: fileToUpload ? fileToUpload.name : null,
+    attachment_mime: fileToUpload ? fileToUpload.type : null,
+  };
+  dmMessagesCache.push(optimisticDm);
+  renderizarMensagensDm();
+
+  inputDmMessage.value = "";
+  pendingDmFile = null;
+  inputDmFile.value = "";
+  renderAttachPreview(dmAttachPreview, null);
+  replyingDm = null;
+  dmReplyBar.hidden = true;
+  inputDmMessage.focus();
+
+  try {
+    let attData = null;
+    if (fileToUpload) attData = await uploadChatAttachment(fileToUpload);
+    const basePayload = {
       from_handle: currentUser.handle,
       to_handle: activeDmPeer.handle,
-      content: content || (fileToUpload ? fileToUpload.name : ""),
-      created_at: new Date().toISOString(),
-      edited: false,
-      reactions: {},
-      reply_to_id: replySnap ? replySnap.id : null,
-      reply_to_author: replySnap ? replySnap.author : null,
-      reply_to_content: replySnap ? replySnap.content : null,
-      attachment_url: fileToUpload ? URL.createObjectURL(fileToUpload) : null,
-      attachment_name: fileToUpload ? fileToUpload.name : null,
-      attachment_mime: fileToUpload ? fileToUpload.type : null,
+      content: content || (attData ? attData.name : ""),
     };
-    dmMessagesCache.push(optimisticDm);
-    renderizarMensagensDm();
-
-    inputDmMessage.value = "";
-    pendingDmFile = null;
-    inputDmFile.value = "";
-    renderAttachPreview(dmAttachPreview, null);
-    replyingDm = null;
-    dmReplyBar.hidden = true;
-    inputDmMessage.focus();
-
-    try {
-      let attData = null;
-      if (fileToUpload) attData = await uploadChatAttachment(fileToUpload);
-      const basePayload = {
-        from_handle: currentUser.handle,
-        to_handle: activeDmPeer.handle,
-        content: content || (attData ? attData.name : ""),
-      };
-      const fullPayload = {
-        ...basePayload,
-        attachment_url: attData ? attData.url : null,
-        attachment_name: attData ? attData.name : null,
-        attachment_mime: attData ? attData.mime : null,
-      };
-      if (replySnap) {
-        fullPayload.reply_to_id = replySnap.id;
-        fullPayload.reply_to_author = replySnap.author;
-        fullPayload.reply_to_content = replySnap.content;
-      }
-
-      let { error } = await db.from(DM_MSG_TABLE).insert(fullPayload);
-
-      if (error && /column|schema cache|does not exist/i.test(String(error.message || ""))) {
-        const retry = await db.from(DM_MSG_TABLE).insert(basePayload);
-        error = retry.error;
-      }
-      if (error) throw error;
-      emitirNotificacao("dm", `DM de ${currentUser.display_name}`, fullPayload.content, activeDmPeer.handle);
-      await carregarMensagensDm();
-    } catch (err) {
-      dmMessagesCache = dmMessagesCache.filter((item) => item.id !== tempId);
-      renderizarMensagensDm();
-      alert(`Erro ao enviar DM: ${err.message}`);
+    const fullPayload = {
+      ...basePayload,
+      attachment_url: attData ? attData.url : null,
+      attachment_name: attData ? attData.name : null,
+      attachment_mime: attData ? attData.mime : null,
+    };
+    if (replySnap) {
+      fullPayload.reply_to_id = replySnap.id;
+      fullPayload.reply_to_author = replySnap.author;
+      fullPayload.reply_to_content = replySnap.content;
     }
-  });
-}
+
+    let { error } = await db.from(DM_MSG_TABLE).insert(fullPayload);
+
+    if (error && /column|schema cache|does not exist/i.test(String(error.message || ""))) {
+      const retry = await db.from(DM_MSG_TABLE).insert(basePayload);
+      error = retry.error;
+    }
+    if (error) throw error;
+    emitirNotificacao("dm", `DM de ${currentUser.display_name}`, fullPayload.content, activeDmPeer.handle);
+    await carregarMensagensDm();
+  } catch (err) {
+    dmMessagesCache = dmMessagesCache.filter((item) => item.id !== tempId);
+    renderizarMensagensDm();
+    alert(`Erro ao enviar DM: ${err.message}`);
+  }
+});
 
 function iniciarRealtimeDm() {
   if (dmRealtimeIniciado) return;
@@ -1749,11 +1622,9 @@ function iniciarRealtimeDm() {
 // My Profile
 async function renderizarMeuPerfil() {
   if (!currentUser) return;
-  if (myProfileDisplayName) {
-    myProfileDisplayName.innerHTML = `${escapeHtml(currentUser.display_name)} <span class="profile-badges-row">${buildRoleBadgesHtml(currentUser.handle, true)}</span>`;
-  }
-  if (myProfileHandle) myProfileHandle.textContent = `@${currentUser.handle}`;
-  if (editDisplayName) editDisplayName.value = currentUser.display_name;
+  myProfileDisplayName.innerHTML = `${escapeHtml(currentUser.display_name)} <span class="profile-badges-row">${buildRoleBadgesHtml(currentUser.handle, true)}</span>`;
+  myProfileHandle.textContent = `@${currentUser.handle}`;
+  editDisplayName.value = currentUser.display_name;
   renderAvatarInto(myProfileAvatar, currentUser);
   applyBannerMedia(myProfileBanner, myProfileBannerVideo, currentUser.banner_url);
 
@@ -1761,29 +1632,27 @@ async function renderizarMeuPerfil() {
     .from(LIKES_TABLE)
     .select("*", { count: "exact", head: true })
     .eq("target_handle", currentUser.handle);
-  if (myLikeCount) myLikeCount.textContent = `❤️ ${count || 0} likes`;
+  myLikeCount.textContent = `❤️ ${count || 0} likes`;
 
   const mine = todosArquivos.filter((a) => extrairHandleComFallback(a) === currentUser.handle);
-  if (myUploadsGrid) {
-    if (mine.length === 0) {
-      myUploadsGrid.innerHTML = '<p class="empty">Você ainda não publicou arquivos.</p>';
-    } else {
-      myUploadsGrid.innerHTML = "";
-      mine.forEach((item) => {
-        const card = document.createElement("div");
-        card.className = "card";
-        card.innerHTML = `
-          <div class="card-body">
-            <h4 class="card-title">${escapeHtml(item.title)}</h4>
-            <p class="card-meta">${new Date(item.created_at).toLocaleString("pt-BR")}</p>
-            <div class="card-actions">
-              <a class="btn-link" href="${escapeHtml(item.file_url)}" target="_blank" rel="noopener">Abrir</a>
-            </div>
+  if (mine.length === 0) {
+    myUploadsGrid.innerHTML = '<p class="empty">Você ainda não publicou arquivos.</p>';
+  } else {
+    myUploadsGrid.innerHTML = "";
+    mine.forEach((item) => {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = `
+        <div class="card-body">
+          <h4 class="card-title">${escapeHtml(item.title)}</h4>
+          <p class="card-meta">${new Date(item.created_at).toLocaleString("pt-BR")}</p>
+          <div class="card-actions">
+            <a class="btn-link" href="${escapeHtml(item.file_url)}" target="_blank" rel="noopener">Abrir</a>
           </div>
-        `;
-        myUploadsGrid.appendChild(card);
-      });
-    }
+        </div>
+      `;
+      myUploadsGrid.appendChild(card);
+    });
   }
 }
 
@@ -1796,55 +1665,53 @@ async function subirImagemPerfil(file, prefix) {
   return data.publicUrl;
 }
 
-if (formEditProfile) {
-  formEditProfile.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!currentUser) return;
-    btnSaveProfile.disabled = true;
-    profileSaveMsg.hidden = false;
-    profileSaveMsg.textContent = "Salvando...";
+formEditProfile.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!currentUser) return;
+  btnSaveProfile.disabled = true;
+  profileSaveMsg.hidden = false;
+  profileSaveMsg.textContent = "Salvando...";
 
-    try {
-      const updates = { display_name: editDisplayName.value.trim() || currentUser.display_name };
-      if (inputAvatarFile.files[0]) {
-        updates.avatar_url = await subirImagemPerfil(inputAvatarFile.files[0], "avatar");
-      }
-      if (inputBannerFile.files[0]) {
-        updates.banner_url = await subirImagemPerfil(inputBannerFile.files[0], "banner");
-      }
-
-      const { data, error } = await db
-        .from(PROFILES_TABLE)
-        .update(updates)
-        .eq("handle", currentUser.handle)
-        .select("id, handle, display_name, avatar_url, banner_url")
-        .single();
-
-      if (error) throw error;
-      const avatarChanged = Boolean(updates.avatar_url);
-      const bannerChanged = Boolean(updates.banner_url);
-      salvarSessao(data || { ...currentUser, ...updates });
-      atualizarHeaderUsuario();
-      if (avatarChanged) triggerSwapAnim(myProfileAvatar);
-      if (bannerChanged) triggerSwapAnim(myProfileBanner);
-      inputAvatarFile.value = "";
-      inputBannerFile.value = "";
-      profileSaveMsg.textContent = "Perfil atualizado!";
-      await renderizarMeuPerfil();
-    } catch (err) {
-      alert(`Erro ao salvar perfil: ${err.message}`);
-      profileSaveMsg.hidden = true;
-    } finally {
-      btnSaveProfile.disabled = false;
-      setTimeout(() => { profileSaveMsg.hidden = true; }, 3000);
+  try {
+    const updates = { display_name: editDisplayName.value.trim() || currentUser.display_name };
+    if (inputAvatarFile.files[0]) {
+      updates.avatar_url = await subirImagemPerfil(inputAvatarFile.files[0], "avatar");
     }
-  });
-}
+    if (inputBannerFile.files[0]) {
+      updates.banner_url = await subirImagemPerfil(inputBannerFile.files[0], "banner");
+    }
+
+    const { data, error } = await db
+      .from(PROFILES_TABLE)
+      .update(updates)
+      .eq("handle", currentUser.handle)
+      .select("id, handle, display_name, avatar_url, banner_url")
+      .single();
+
+    if (error) throw error;
+    const avatarChanged = Boolean(updates.avatar_url);
+    const bannerChanged = Boolean(updates.banner_url);
+    salvarSessao(data);
+    atualizarHeaderUsuario();
+    if (avatarChanged) triggerSwapAnim(myProfileAvatar);
+    if (bannerChanged) triggerSwapAnim(myProfileBanner);
+    inputAvatarFile.value = "";
+    inputBannerFile.value = "";
+    profileSaveMsg.textContent = "Perfil atualizado!";
+    await renderizarMeuPerfil();
+  } catch (err) {
+    alert(`Erro ao salvar perfil: ${err.message}`);
+    profileSaveMsg.hidden = true;
+  } finally {
+    btnSaveProfile.disabled = false;
+    setTimeout(() => { profileSaveMsg.hidden = true; }, 3000);
+  }
+});
 
 // Other User Profile Modal
 let viewingHandle = null;
-if (btnCloseUserProfile) btnCloseUserProfile.addEventListener("click", () => { modalUserProfile.hidden = true; });
-if (modalUserProfile) modalUserProfile.addEventListener("click", (e) => { if (e.target === modalUserProfile) modalUserProfile.hidden = true; });
+btnCloseUserProfile.addEventListener("click", () => { modalUserProfile.hidden = true; });
+modalUserProfile.addEventListener("click", (e) => { if (e.target === modalUserProfile) modalUserProfile.hidden = true; });
 
 async function abrirPerfilUsuario(handle) {
   if (!handle) return;
@@ -1892,9 +1759,9 @@ async function atualizarLikesOutroPerfil(handle) {
     .from(LIKES_TABLE)
     .select("*", { count: "exact", head: true })
     .eq("target_handle", handle);
-  if (otherLikeCount) otherLikeCount.textContent = String(count || 0);
+  otherLikeCount.textContent = String(count || 0);
 
-  if (currentUser && btnLikeProfile) {
+  if (currentUser) {
     const { data: myLike } = await db
       .from(LIKES_TABLE)
       .select("id")
@@ -1907,33 +1774,29 @@ async function atualizarLikesOutroPerfil(handle) {
   }
 }
 
-if (btnLikeProfile) {
-  btnLikeProfile.addEventListener("click", async () => {
-    if (!currentUser || !viewingHandle) return;
-    const { data: existing } = await db
-      .from(LIKES_TABLE)
-      .select("id")
-      .eq("target_handle", viewingHandle)
-      .eq("liker_handle", currentUser.handle)
-      .maybeSingle();
+btnLikeProfile.addEventListener("click", async () => {
+  if (!currentUser || !viewingHandle) return;
+  const { data: existing } = await db
+    .from(LIKES_TABLE)
+    .select("id")
+    .eq("target_handle", viewingHandle)
+    .eq("liker_handle", currentUser.handle)
+    .maybeSingle();
 
-    if (existing) {
-      await db.from(LIKES_TABLE).delete().eq("id", existing.id);
-    } else {
-      await db.from(LIKES_TABLE).insert({ target_handle: viewingHandle, liker_handle: currentUser.handle });
-      emitirNotificacao("like", "Novo like no perfil", `${currentUser.display_name} (@${currentUser.handle}) curtiu seu perfil!`, viewingHandle);
-    }
-    await atualizarLikesOutroPerfil(viewingHandle);
-  });
-}
+  if (existing) {
+    await db.from(LIKES_TABLE).delete().eq("id", existing.id);
+  } else {
+    await db.from(LIKES_TABLE).insert({ target_handle: viewingHandle, liker_handle: currentUser.handle });
+    emitirNotificacao("like", "Novo like no perfil", `${currentUser.display_name} (@${currentUser.handle}) curtiu seu perfil!`, viewingHandle);
+  }
+  await atualizarLikesOutroPerfil(viewingHandle);
+});
 
-if (btnRequestDmFromProfile) {
-  btnRequestDmFromProfile.addEventListener("click", async () => {
-    if (!viewingHandle) return;
-    modalUserProfile.hidden = true;
-    await enviarPedidoDm(viewingHandle);
-  });
-}
+btnRequestDmFromProfile.addEventListener("click", async () => {
+  if (!viewingHandle) return;
+  modalUserProfile.hidden = true;
+  await enviarPedidoDm(viewingHandle);
+});
 
 bootApp();
 
@@ -2020,82 +1883,71 @@ async function toggleReactionInTable(tableName, msgId, currentReactions, emoji) 
 }
 
 // Restore Gate buttons
-if (btnCancelRestore) {
-  btnCancelRestore.addEventListener("click", () => {
+btnCancelRestore.addEventListener("click", () => {
+  pendingRestoreProfile = null;
+  restoreGate.hidden = true;
+  authGate.hidden = false;
+});
+
+btnRestoreAccount.addEventListener("click", async () => {
+  if (!pendingRestoreProfile) return;
+  btnRestoreAccount.disabled = true;
+  try {
+    const { data, error } = await db
+      .from(PROFILES_TABLE)
+      .update({ status: "active", deleted_at: null })
+      .eq("handle", pendingRestoreProfile.handle)
+      .select("id, handle, display_name, avatar_url, banner_url")
+      .single();
+    if (error) throw error;
     pendingRestoreProfile = null;
     restoreGate.hidden = true;
-    authGate.hidden = false;
-  });
-}
-
-if (btnRestoreAccount) {
-  btnRestoreAccount.addEventListener("click", async () => {
-    if (!pendingRestoreProfile) return;
-    btnRestoreAccount.disabled = true;
-    try {
-      const { data, error } = await db
-        .from(PROFILES_TABLE)
-        .update({ status: "active", deleted_at: null })
-        .eq("handle", pendingRestoreProfile.handle)
-        .select("id, handle, display_name, avatar_url, banner_url")
-        .single();
-      if (error) throw error;
-      pendingRestoreProfile = null;
-      restoreGate.hidden = true;
-      salvarSessao(data);
-      iniciarSite();
-    } catch (err) {
-      alert("Erro ao restaurar conta: " + err.message);
-    } finally {
-      btnRestoreAccount.disabled = false;
-    }
-  });
-}
+    salvarSessao(data);
+    iniciarSite();
+  } catch (err) {
+    alert("Erro ao restaurar conta: " + err.message);
+  } finally {
+    btnRestoreAccount.disabled = false;
+  }
+});
 
 // Deactivate & Delete account in Profile
-if (btnDeactivateAccount) {
-  btnDeactivateAccount.addEventListener("click", async () => {
-    if (!currentUser) return;
-    if (!confirm("Desativar sua conta? Você pode restaurar quando entrar de novo.")) return;
-    const { error } = await db
-      .from(PROFILES_TABLE)
-      .update({ status: "deactivated" })
-      .eq("handle", currentUser.handle);
-    if (error) { alert("Erro: " + error.message); return; }
-    storageRemove(LOCAL_ACCOUNT_KEY);
-    currentUser = null;
-    location.reload();
-  });
-}
+btnDeactivateAccount.addEventListener("click", async () => {
+  if (!currentUser) return;
+  if (!confirm("Desativar sua conta? Você pode restaurar quando entrar de novo.")) return;
+  const { error } = await db
+    .from(PROFILES_TABLE)
+    .update({ status: "deactivated" })
+    .eq("handle", currentUser.handle);
+  if (error) { alert("Erro: " + error.message); return; }
+  localStorage.removeItem(LOCAL_ACCOUNT_KEY);
+  currentUser = null;
+  location.reload();
+});
 
-if (btnDeleteAccount) {
-  btnDeleteAccount.addEventListener("click", async () => {
-    if (!currentUser) return;
-    if (!confirm("Sua conta ficará agendada para exclusão e será apagada definitivamente após 7 dias (liberando seu @ para outra pessoa). Se você entrar antes dos 7 dias, pode restaurar. Continuar?")) return;
-    const { error } = await db
-      .from(PROFILES_TABLE)
-      .update({ status: "deleted", deleted_at: new Date().toISOString() })
-      .eq("handle", currentUser.handle);
-    if (error) { alert("Erro: " + error.message); return; }
-    storageRemove(LOCAL_ACCOUNT_KEY);
-    currentUser = null;
-    location.reload();
-  });
-}
+btnDeleteAccount.addEventListener("click", async () => {
+  if (!currentUser) return;
+  if (!confirm("Sua conta ficará agendada para exclusão e será apagada definitivamente após 7 dias (liberando seu @ para outra pessoa). Se você entrar antes dos 7 dias, pode restaurar. Continuar?")) return;
+  const { error } = await db
+    .from(PROFILES_TABLE)
+    .update({ status: "deleted", deleted_at: new Date().toISOString() })
+    .eq("handle", currentUser.handle);
+  if (error) { alert("Erro: " + error.message); return; }
+  localStorage.removeItem(LOCAL_ACCOUNT_KEY);
+  currentUser = null;
+  location.reload();
+});
 
-if (btnCancelGlobalReply) {
-  btnCancelGlobalReply.addEventListener("click", () => {
-    replyingGlobal = null;
-    globalReplyBar.hidden = true;
-  });
-}
 
-if (btnCancelDmReply) {
-  btnCancelDmReply.addEventListener("click", () => {
-    replyingDm = null;
-    dmReplyBar.hidden = true;
-  });
-}
+btnCancelGlobalReply.addEventListener("click", () => {
+  replyingGlobal = null;
+  globalReplyBar.hidden = true;
+});
+
+btnCancelDmReply.addEventListener("click", () => {
+  replyingDm = null;
+  dmReplyBar.hidden = true;
+});
 
 function setGlobalReply(msg) {
   replyingGlobal = {
@@ -2129,11 +1981,13 @@ function attachLongPress(bubbleEl, groupEl) {
     });
     groupEl.classList.add("pressed");
   };
+  // No PC: clicar em cima da mensagem mostra os 3 pontinhos
   bubbleEl.addEventListener("click", (e) => {
     if (e.target.closest("a") || e.target.closest("button")) return;
     e.stopPropagation();
     show();
   });
+  // No celular: pressionar (segurar o dedo) mostra os 3 pontinhos
   bubbleEl.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch") {
       timer = setTimeout(show, 320);
@@ -2142,6 +1996,7 @@ function attachLongPress(bubbleEl, groupEl) {
   bubbleEl.addEventListener("pointerup", () => clearTimeout(timer));
   bubbleEl.addEventListener("pointerleave", () => clearTimeout(timer));
   bubbleEl.addEventListener("pointercancel", () => clearTimeout(timer));
+  // Botão direito no PC também revela
   bubbleEl.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     show();
@@ -2155,6 +2010,7 @@ function renderReplyQuote(replyAuthor, replyContent) {
   q.innerHTML = `<span class="msg-reply-quote-author">${escapeHtml(replyAuthor || "Mensagem")}:</span>${escapeHtml(replyContent || "")}`;
   return q;
 }
+
 
 function closeAllMsgMenus() {
   openMenuKey = null;
@@ -2195,6 +2051,12 @@ function isSameAuthorGroup(prevAuthorKey, currAuthorKey, prevIso, currIso) {
   return diffMs < 10 * 60 * 1000;
 }
 
+
+// =========================================================
+// V15: Tags, Dev, Verificado, Banner Vídeo, Animações,
+//      DM Admin Delete, Optimistic Send, Media Chat/DM,
+//      Legacy @ Migration, Notifications
+// =========================================================
 const DEV_HANDLES = new Set(["alek", "alekine28ff"]);
 const VERIFIED_HANDLES = new Set(["zzpff", "biel", "alek", "alekine28ff"]);
 const NOTIF_TABLE = "notificacoes_app";
@@ -2216,10 +2078,11 @@ let pendingGlobalFile = null;
 let pendingDmFile = null;
 let mediaRecorderRef = null;
 let recordedChunks = [];
-let recordingTarget = null;
+let recordingTarget = null; // "global" | "dm"
 let notifRealtimeIniciado = false;
 let lastSeenNotifId = 0;
 
+// Toast container
 const toastStack = document.createElement("div");
 toastStack.className = "toast-stack";
 document.body.appendChild(toastStack);
@@ -2288,33 +2151,31 @@ function triggerSwapAnim(el) {
   el.classList.add("media-anim-swap");
 }
 
+// Notifications toggle + realtime
 function atualizarBotaoNotif() {
-  if (!btnNotifications) return;
-  const enabled = storageGet(LOCAL_NOTIF_ENABLED_KEY) === "true";
+  const enabled = localStorage.getItem(LOCAL_NOTIF_ENABLED_KEY) === "true";
   btnNotifications.classList.toggle("enabled", enabled);
   btnNotifications.title = enabled ? "Notificações ativadas (clique para desativar)" : "Ativar notificações";
 }
 
-if (btnNotifications) {
-  btnNotifications.addEventListener("click", async () => {
-    const current = storageGet(LOCAL_NOTIF_ENABLED_KEY) === "true";
-    if (current) {
-      storageSet(LOCAL_NOTIF_ENABLED_KEY, "false");
-      atualizarBotaoNotif();
-      showToast("Notificações", "Notificações desativadas neste navegador.");
-      return;
-    }
-
-    if ("Notification" in window && Notification.permission === "default") {
-      try {
-        await Notification.requestPermission();
-      } catch {}
-    }
-    storageSet(LOCAL_NOTIF_ENABLED_KEY, "true");
+btnNotifications.addEventListener("click", async () => {
+  const current = localStorage.getItem(LOCAL_NOTIF_ENABLED_KEY) === "true";
+  if (current) {
+    localStorage.setItem(LOCAL_NOTIF_ENABLED_KEY, "false");
     atualizarBotaoNotif();
-    showToast("Notificações", "Notificações ativadas! Você receberá avisos de mensagens, curtidas e novidades.");
-  });
-}
+    showToast("Notificações", "Notificações desativadas neste navegador.");
+    return;
+  }
+
+  if ("Notification" in window && Notification.permission === "default") {
+    try {
+      await Notification.requestPermission();
+    } catch {}
+  }
+  localStorage.setItem(LOCAL_NOTIF_ENABLED_KEY, "true");
+  atualizarBotaoNotif();
+  showToast("Notificações", "Notificações ativadas! Você receberá avisos de mensagens, curtidas e novidades.");
+});
 
 async function emitirNotificacao(tipo, titulo, mensagem, targetHandle = null) {
   try {
@@ -2341,7 +2202,7 @@ function iniciarRealtimeNotificacoes() {
       if (currentUser && n.actor_handle === currentUser.handle) return;
       if (n.target_handle && currentUser && n.target_handle !== currentUser.handle) return;
 
-      const enabled = storageGet(LOCAL_NOTIF_ENABLED_KEY) === "true";
+      const enabled = localStorage.getItem(LOCAL_NOTIF_ENABLED_KEY) === "true";
       if (!enabled) return;
 
       showToast(n.titulo || "Notificação", n.mensagem || "");
@@ -2354,6 +2215,7 @@ function iniciarRealtimeNotificacoes() {
     .subscribe();
 }
 
+// Helper de upload de anexo de chat/DM
 async function uploadChatAttachment(file) {
   const ext = file.name.includes(".") ? file.name.split(".").pop() : "bin";
   const path = `chat/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
@@ -2368,7 +2230,6 @@ async function uploadChatAttachment(file) {
 }
 
 function renderAttachPreview(barEl, fileObj, onClear) {
-  if (!barEl) return;
   if (!fileObj) {
     barEl.hidden = true;
     barEl.innerHTML = "";
@@ -2382,31 +2243,27 @@ function renderAttachPreview(barEl, fileObj, onClear) {
   barEl.querySelector("button").addEventListener("click", onClear);
 }
 
-if (inputChatFile) {
-  inputChatFile.addEventListener("change", () => {
-    const f = inputChatFile.files[0];
-    if (!f) return;
-    pendingGlobalFile = f;
-    renderAttachPreview(globalAttachPreview, f, () => {
-      pendingGlobalFile = null;
-      inputChatFile.value = "";
-      renderAttachPreview(globalAttachPreview, null);
-    });
+inputChatFile.addEventListener("change", () => {
+  const f = inputChatFile.files[0];
+  if (!f) return;
+  pendingGlobalFile = f;
+  renderAttachPreview(globalAttachPreview, f, () => {
+    pendingGlobalFile = null;
+    inputChatFile.value = "";
+    renderAttachPreview(globalAttachPreview, null);
   });
-}
+});
 
-if (inputDmFile) {
-  inputDmFile.addEventListener("change", () => {
-    const f = inputDmFile.files[0];
-    if (!f) return;
-    pendingDmFile = f;
-    renderAttachPreview(dmAttachPreview, f, () => {
-      pendingDmFile = null;
-      inputDmFile.value = "";
-      renderAttachPreview(dmAttachPreview, null);
-    });
+inputDmFile.addEventListener("change", () => {
+  const f = inputDmFile.files[0];
+  if (!f) return;
+  pendingDmFile = f;
+  renderAttachPreview(dmAttachPreview, f, () => {
+    pendingDmFile = null;
+    inputDmFile.value = "";
+    renderAttachPreview(dmAttachPreview, null);
   });
-}
+});
 
 async function toggleAudioRecording(mode) {
   const btn = mode === "global" ? btnChatRecordAudio : btnDmRecordAudio;
@@ -2455,8 +2312,8 @@ async function toggleAudioRecording(mode) {
   }
 }
 
-if (btnChatRecordAudio) btnChatRecordAudio.addEventListener("click", () => toggleAudioRecording("global"));
-if (btnDmRecordAudio) btnDmRecordAudio.addEventListener("click", () => toggleAudioRecording("dm"));
+btnChatRecordAudio.addEventListener("click", () => toggleAudioRecording("global"));
+btnDmRecordAudio.addEventListener("click", () => toggleAudioRecording("dm"));
 
 function renderMediaBlock(attUrl, attName, attMime) {
   if (!attUrl) return null;
@@ -2501,6 +2358,7 @@ function renderMediaBlock(attUrl, attName, attMime) {
   return wrap;
 }
 
+// Retrocompatibilidade: vincular arquivos antigos ao @ da conta atual se bater pelo nome
 function extrairHandleComFallback(item) {
   const h = extrairHandleDeAutor(item.author);
   if (h) return h;
@@ -2510,6 +2368,11 @@ function extrairHandleComFallback(item) {
   return null;
 }
 
+
+// =========================================================
+// V19: Bloqueio de nick invisível, edição confiável, 0 delay DM,
+//      navegação ao clicar na mensagem respondida
+// =========================================================
 function hasVisibleText(str = "") {
   const cleaned = String(str)
     .replace(/[\u200B-\u200D\uFEFF\u2060\u180E\u034F\u2800\u00A0]/g, "")
