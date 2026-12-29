@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mural Compartilhado</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <!-- Tela 1: Senha de entrada do site -->
+  <div id="siteGate" class="site-gate" hidden>
+    <div class="site-gate-card">
+      <h2>Acesso restrito</h2>
+      <p>Senha para entrar no site, por segurança...</p>
+      <form id="formSiteGate">
+        <input type="password" id="inputSitePass" placeholder="Digite a senha" autocomplete="current-password" required />
+        <button type="submit" class="btn-primary full">Entrar</button>
+      </form>
+      <p id="siteGateError" class="site-gate-error" hidden>Senha incorreta. Tente novamente.</p>
+    </div>
+  </div>
+
+  <!-- Tela 2: Login / Cadastro de conta (estilo jogo, sem email) -->
+  <div id="authGate" class="site-gate" hidden>
+    <div class="site-gate-card auth-card">
+      <h2>Conta do Mural</h2>
+      <div class="auth-tabs">
+        <button type="button" id="authTabLogin" class="auth-tab active">Entrar</button>
+        <button type="button" id="authTabRegister" class="auth-tab">Criar conta</button>
+      </div>
+
+      <form id="formAuthLogin" class="auth-form">
+        <input type="text" id="loginHandle" placeholder="Seu @ (ex: alek)" autocomplete="username" required />
+        <input type="password" id="loginPass" placeholder="Sua senha" autocomplete="current-password" required />
+        <button type="submit" id="btnAuthLogin" class="btn-primary full">Entrar</button>
+      </form>
+
+      <form id="formAuthRegister" class="auth-form" hidden>
+        <input type="text" id="regDisplayName" placeholder="Nome de exibição (ex: Alek)" maxlength="30" required />
+        <input type="text" id="regHandle" placeholder="Seu @ único (ex: alek)" maxlength="24" required />
+        <input type="password" id="regPass" placeholder="Crie uma senha" autocomplete="new-password" required />
+        <button type="submit" id="btnAuthRegister" class="btn-primary full">Criar conta</button>
+      </form>
+
+      <p id="authError" class="site-gate-error" hidden></p>
+    </div>
+  </div>
+
+  <!-- Tela 3: Conta desativada / agendada para exclusão -->
+  <div id="restoreGate" class="site-gate" hidden>
+    <div class="site-gate-card">
+      <h2 id="restoreTitle">Conta desativada</h2>
+      <p id="restoreDesc">Sua conta está desativada. Deseja restaurá-la agora?</p>
+      <button type="button" id="btnRestoreAccount" class="btn-primary full">Restaurar conta</button>
+      <button type="button" id="btnCancelRestore" class="btn-link full">Voltar para o login</button>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="topbar-left">
+        <h1 id="logoTitulo" title="Dê um duplo clique para modo Admin (dono)">Mural Compartilhado</h1>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnAdminBadge" class="btn-admin-badge" hidden>Modo Dono</button>
+        <button id="btnHeaderPerfil" class="btn-profile-pill" hidden>
+          <span id="headerAvatarWrap" class="avatar-xs"></span>
+          <span id="headerUserLabel"></span>
+        </button>
+        <button type="button" id="btnNotifications" class="btn-notif" title="Ativar/gerenciar notificações">🔔</button>
+        <button id="btnAbrirUpload" class="btn-primary">+ Enviar Arquivo</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <aside class="sidebar" aria-label="Menu lateral">
+      <nav class="sidebar-nav">
+        <button type="button" id="tabHome" class="sidebar-tab active" data-tab="home">Home</button>
+        <button type="button" id="tabChat" class="sidebar-tab" data-tab="chat">Chat</button>
+        <button type="button" id="tabPerfil" class="sidebar-tab" data-tab="perfil">Perfil</button>
+      </nav>
+    </aside>
+
+    <div class="content-area">
+      <div id="statusMsg" class="status-msg" hidden></div>
+
+      <!-- ABA HOME -->
+      <div id="viewHome">
+        <section class="toolbar">
+          <input type="text" id="inputBusca" placeholder="Buscar por título ou autor..." />
+          <select id="filtroTipo" aria-label="Filtrar por tipo de arquivo">
+            <option value="todos">Todos os tipos</option>
+            <option value="imagem">Imagens / Prints</option>
+            <option value="video">Vídeos (MP4)</option>
+            <option value="audio">Áudios (MP3)</option>
+            <option value="outro">Outros arquivos</option>
+          </select>
+        </section>
+
+        <section id="galeria" class="grid">
+          <p class="loading">Carregando arquivos...</p>
+        </section>
+      </div>
+
+      <!-- ABA CHAT (Universal + DM Privado) -->
+      <section id="viewChat" class="chat-view" hidden>
+        <div class="chat-mode-tabs">
+          <button type="button" id="chatSubUniversal" class="chat-sub-tab active">Chat Universal</button>
+          <button type="button" id="chatSubDm" class="chat-sub-tab">DMs (Privado) <span id="dmBadgeCount" class="badge-count" hidden>0</span></button>
+        </div>
+
+        <!-- Chat Universal -->
+        <div id="chatRoomUniversal" class="chat-room">
+          <div class="chat-header">
+            <div>
+              <h2>Chat Universal</h2>
+              <span class="chat-user-info">Você está como: <strong id="chatCurrentUser"></strong></span>
+            </div>
+          </div>
+          <div id="chatMessages" class="chat-messages">
+            <p class="loading">Carregando mensagens...</p>
+          </div>
+          <div id="globalReplyBar" class="reply-preview-bar" hidden>
+            <div class="reply-preview-text">
+              <span class="reply-preview-label">Respondendo a <strong id="globalReplyAuthor"></strong>:</span>
+              <span id="globalReplyContent" class="reply-preview-snippet"></span>
+            </div>
+            <button type="button" id="btnCancelGlobalReply" class="btn-icon reply-cancel-btn" aria-label="Cancelar resposta">&times;</button>
+          </div>
+          <div id="globalAttachPreview" class="attach-preview-bar" hidden></div>
+          <form id="formChatSend" class="chat-input-bar">
+            <label class="chat-attach-btn" title="Enviar foto, áudio ou arquivo">
+              📎
+              <input type="file" id="inputChatFile" accept="image/*,audio/*,video/*,.pdf,.zip,.txt,.doc,.docx" hidden />
+            </label>
+            <button type="button" id="btnChatRecordAudio" class="chat-attach-btn" title="Gravar áudio">🎙️</button>
+            <input type="text" id="inputChatMessage" placeholder="Digite sua mensagem... (ou pressione ; ou /)" autocomplete="off" maxlength="500" />
+            <button type="submit" id="btnChatSend" class="btn-primary">Enviar</button>
+          </form>
+        </div>
+
+        <!-- DMs / Chat Privado -->
+        <div id="chatRoomDm" class="dm-layout" hidden>
+          <aside class="dm-sidebar">
+            <div class="dm-search-box">
+              <form id="formDmSearch" class="dm-search-form">
+                <input type="text" id="inputDmSearch" placeholder="Buscar @usuario..." />
+                <button type="submit" class="btn-primary btn-small">Buscar</button>
+              </form>
+              <div id="dmSearchResult" class="dm-search-result" hidden></div>
+            </div>
+
+            <div class="dm-section-title">Pedidos pendentes</div>
+            <div id="dmPendingList" class="dm-list">
+              <p class="dm-empty">Nenhum pedido pendente.</p>
+            </div>
+
+            <div class="dm-section-title">Conversas</div>
+            <div id="dmFriendsList" class="dm-list">
+              <p class="dm-empty">Nenhuma conversa ainda.</p>
+            </div>
+          </aside>
+
+          <div class="dm-main">
+            <div id="dmEmptyState" class="dm-empty-state">
+              <p>Selecione uma conversa ou busque um <strong>@usuario</strong> para pedir chat privado.</p>
+            </div>
+
+            <div id="dmActiveChat" class="chat-room dm-room" hidden>
+              <div class="chat-header">
+                <div class="dm-peer-header" id="dmPeerHeader">
+                  <span id="dmPeerAvatar" class="avatar-sm"></span>
+                  <div>
+                    <h2 id="dmPeerName"></h2>
+                    <span id="dmPeerHandle" class="chat-user-info"></span>
+                  </div>
+                </div>
+                <button type="button" id="btnDmViewProfile" class="btn-link btn-small">Ver perfil</button>
+              </div>
+              <div id="dmMessages" class="chat-messages"></div>
+              <div id="dmReplyBar" class="reply-preview-bar" hidden>
+                <div class="reply-preview-text">
+                  <span class="reply-preview-label">Respondendo a <strong id="dmReplyAuthor"></strong>:</span>
+                  <span id="dmReplyContent" class="reply-preview-snippet"></span>
+                </div>
+                <button type="button" id="btnCancelDmReply" class="btn-icon reply-cancel-btn" aria-label="Cancelar resposta">&times;</button>
+              </div>
+              <div id="dmAttachPreview" class="attach-preview-bar" hidden></div>
+              <form id="formDmSend" class="chat-input-bar">
+                <label class="chat-attach-btn" title="Enviar foto, áudio ou arquivo">
+                  📎
+                  <input type="file" id="inputDmFile" accept="image/*,audio/*,video/*,.pdf,.zip,.txt,.doc,.docx" hidden />
+                </label>
+                <button type="button" id="btnDmRecordAudio" class="chat-attach-btn" title="Gravar áudio">🎙️</button>
+                <input type="text" id="inputDmMessage" placeholder="Mensagem privada..." autocomplete="off" maxlength="500" />
+                <button type="submit" id="btnDmSend" class="btn-primary">Enviar</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA PERFIL (Meu Perfil) -->
+      <section id="viewPerfil" class="perfil-view" hidden>
+        <div class="profile-card">
+          <div id="myProfileBanner" class="profile-banner"><video id="myProfileBannerVideo" class="profile-banner-video" muted loop playsinline autoplay hidden></video></div>
+          <div class="profile-body">
+            <div class="profile-top-row">
+              <div id="myProfileAvatar" class="profile-avatar"></div>
+              <div class="profile-actions-top">
+                <span class="like-pill" id="myLikeCount">❤️ 0 likes</span>
+                <button type="button" id="btnLogoutAccount" class="btn-link btn-small">Sair da conta</button>
+              </div>
+            </div>
+            <h2 id="myProfileDisplayName" class="profile-name"></h2>
+            <p id="myProfileHandle" class="profile-handle"></p>
+
+            <form id="formEditProfile" class="profile-edit-form">
+              <div class="form-row">
+                <label for="editDisplayName">Nome de exibição</label>
+                <input type="text" id="editDisplayName" maxlength="30" required />
+              </div>
+              <div class="form-row-grid">
+                <label class="file-btn">
+                  Trocar foto de perfil
+                  <input type="file" id="inputAvatarFile" accept="image/*" />
+                </label>
+                <label class="file-btn">
+                  Trocar banner
+                  <input type="file" id="inputBannerFile" accept="image/*,video/mp4,video/webm,video/quicktime" />
+                </label>
+              </div>
+              <button type="submit" id="btnSaveProfile" class="btn-primary">Salvar alterações</button>
+              <p id="profileSaveMsg" class="progresso-texto" hidden></p>
+            </form>
+
+            <div class="danger-zone">
+              <h4>Gerenciar conta</h4>
+              <div class="danger-zone-actions">
+                <button type="button" id="btnDeactivateAccount" class="btn-link btn-small">Desativar conta</button>
+                <button type="button" id="btnDeleteAccount" class="btn-danger btn-small">Deletar conta (7 dias)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="section-subtitle">Meus arquivos publicados</h3>
+        <div id="myUploadsGrid" class="grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>&copy; 2026 Alek. Todos os direitos reservados.</p>
+  </footer>
+
+  <!-- Modal de Upload (sem campo de nome: puxa do perfil) -->
+  <div id="modalUpload" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Enviar arquivo</h2>
+        <button id="btnFecharModal" class="btn-icon" aria-label="Fechar">&times;</button>
+      </div>
+      <form id="formUpload">
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="inputArquivo" required />
+          <span id="labelArquivo">Clique ou arraste um arquivo (MP4, MP3, PNG, JPG, etc.)</span>
+        </label>
+        <input type="text" id="inputTitulo" placeholder="Título do arquivo" required />
+        <textarea id="inputDescricao" rows="2" placeholder="Descrição (opcional)"></textarea>
+        <p class="upload-author-hint">Publicando como: <strong id="uploadAuthorLabel"></strong></p>
+        <button type="submit" id="btnEnviar" class="btn-primary full">Publicar agora</button>
+        <p id="progressoTexto" class="progresso-texto" hidden></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal de Perfil de outro usuário -->
+  <div id="modalUserProfile" class="modal" hidden>
+    <div class="modal-card profile-modal-card">
+      <button id="btnCloseUserProfile" class="btn-icon modal-close-abs" aria-label="Fechar">&times;</button>
+      <div id="otherProfileBanner" class="profile-banner"><video id="otherProfileBannerVideo" class="profile-banner-video" muted loop playsinline autoplay hidden></video></div>
+      <div class="profile-body">
+        <div class="profile-top-row">
+          <div id="otherProfileAvatar" class="profile-avatar"></div>
+          <div class="profile-actions-top">
+            <button type="button" id="btnLikeProfile" class="btn-like">🤍 <span id="otherLikeCount">0</span></button>
+            <button type="button" id="btnRequestDmFromProfile" class="btn-primary btn-small">Pedir chat</button>
+          </div>
+        </div>
+        <h2 id="otherProfileDisplayName" class="profile-name"></h2>
+        <p id="otherProfileHandle" class="profile-handle"></p>
+        <h3 class="section-subtitle">Arquivos publicados</h3>
+        <div id="otherUploadsList" class="mini-uploads-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox -->
+  <div id="lightbox" class="modal" hidden>
+    <button id="btnFecharLightbox" class="btn-close-lightbox">&times;</button>
+    <img id="lightboxImg" src="" alt="Visualização" />
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
