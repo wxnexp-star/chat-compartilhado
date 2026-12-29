@@ -217,6 +217,18 @@ function isAdmin() {
   return localStorage.getItem(LOCAL_ADMIN_KEY) === "true";
 }
 
+function isSiteUnlocked() {
+  return localStorage.getItem(LOCAL_SITE_UNLOCKED_KEY) === "true";
+}
+
+function setSiteUnlocked(unlocked) {
+  if (unlocked) {
+    localStorage.setItem(LOCAL_SITE_UNLOCKED_KEY, "true");
+  } else {
+    localStorage.removeItem(LOCAL_SITE_UNLOCKED_KEY);
+  }
+}
+
 function atualizarBadgeAdmin() {
   btnAdminBadge.hidden = !isAdmin();
   if (!viewChat.hidden && chatSubAba === "universal") renderizarMensagensChat();
@@ -319,6 +331,7 @@ function showAuthError(msg) {
 }
 
 function salvarSessao(profile) {
+  setSiteUnlocked(true);
   currentUser = {
     id: profile.id,
     handle: profile.handle,
@@ -327,7 +340,6 @@ function salvarSessao(profile) {
     banner_url: profile.banner_url || "",
   };
   localStorage.setItem(LOCAL_ACCOUNT_KEY, JSON.stringify(currentUser));
-  localStorage.setItem(LOCAL_SITE_UNLOCKED_KEY, "true");
 }
 
 function atualizarHeaderUsuario() {
@@ -343,8 +355,10 @@ function atualizarHeaderUsuario() {
 }
 
 function iniciarSite() {
+  setSiteUnlocked(true);
   siteGate.hidden = true;
   authGate.hidden = true;
+  restoreGate.hidden = true;
   document.body.classList.remove("gate-locked");
   atualizarBadgeAdmin();
   atualizarHeaderUsuario();
@@ -361,7 +375,15 @@ function iniciarSite() {
   }
 }
 
-// Boot: se já estiver logado na conta, pula senha do site E login!
+function mostrarTelaLogin() {
+  document.body.classList.add("gate-locked");
+  siteGate.hidden = true;
+  restoreGate.hidden = true;
+  authGate.hidden = false;
+  loginHandle.focus();
+}
+
+// Boot: se já estiver logado na conta, entra direto; se só desbloqueou o site, vai direto pro login
 async function bootApp() {
   const saved = localStorage.getItem(LOCAL_ACCOUNT_KEY);
   if (saved) {
@@ -370,21 +392,33 @@ async function bootApp() {
       if (parsed && parsed.handle) {
         currentUser = parsed;
         iniciarSite();
-        const { data } = await db
+
+        const { data, error } = await db
           .from(PROFILES_TABLE)
-          .select("id, handle, display_name, avatar_url, banner_url, status")
+          .select("id, handle, display_name, avatar_url, banner_url, status, deleted_at")
           .eq("handle", parsed.handle)
           .maybeSingle();
-        if (data && (!data.status || data.status === "active")) {
-          salvarSessao(data);
-          atualizarHeaderUsuario();
-        } else if (data && data.status !== "active") {
+
+        if (!error && !data) {
           localStorage.removeItem(LOCAL_ACCOUNT_KEY);
           currentUser = null;
-          document.body.classList.add("gate-locked");
-          siteGate.hidden = true;
-          authGate.hidden = false;
-          loginHandle.focus();
+          mostrarTelaLogin();
+          showAuthError("Sua conta não foi encontrada. Entre novamente ou crie uma conta.");
+          return;
+        }
+
+        if (data && (data.status === "deactivated" || data.status === "deleted")) {
+          localStorage.removeItem(LOCAL_ACCOUNT_KEY);
+          currentUser = null;
+          mostrarTelaLogin();
+          showAuthError("Sua sessão foi encerrada porque a conta está inativa ou agendada para exclusão.");
+          return;
+        }
+
+        if (data) {
+          salvarSessao(data);
+          atualizarHeaderUsuario();
+          if (!viewPerfil.hidden) renderizarMeuPerfil();
         }
         return;
       }
@@ -393,26 +427,23 @@ async function bootApp() {
     }
   }
 
-  if (localStorage.getItem(LOCAL_SITE_UNLOCKED_KEY) === "true") {
-    document.body.classList.add("gate-locked");
+  document.body.classList.add("gate-locked");
+  if (isSiteUnlocked()) {
     siteGate.hidden = true;
     authGate.hidden = false;
     loginHandle.focus();
-    return;
+  } else {
+    siteGate.hidden = false;
+    authGate.hidden = true;
+    inputSitePass.focus();
   }
-
-  // Não logado -> pede a senha do site primeiro
-  document.body.classList.add("gate-locked");
-  siteGate.hidden = false;
-  authGate.hidden = true;
-  inputSitePass.focus();
 }
 
 formSiteGate.addEventListener("submit", async (e) => {
   e.preventDefault();
   const digitada = inputSitePass.value.trim();
   if ((await sha256Hex(digitada)) === SENHA_SITE_HASH) {
-    localStorage.setItem(LOCAL_SITE_UNLOCKED_KEY, "true");
+    setSiteUnlocked(true);
     siteGateError.hidden = true;
     siteGate.hidden = true;
     authGate.hidden = false;
@@ -466,6 +497,7 @@ formAuthRegister.addEventListener("submit", async (e) => {
     return;
   }
 
+  formAuthRegister.reset();
   salvarSessao(data);
   iniciarSite();
 });
@@ -519,6 +551,7 @@ formAuthLogin.addEventListener("submit", async (e) => {
     return;
   }
 
+  formAuthLogin.reset();
   salvarSessao(data);
   iniciarSite();
 });
@@ -1058,7 +1091,6 @@ formChatSend.addEventListener("submit", async (e) => {
   const tempId = "tmp-" + Date.now();
   const replySnap = replyingGlobal ? { ...replyingGlobal } : null;
 
-  // Envio otimista: aparece na hora sem esperar o servidor
   const optimisticMsg = {
     id: tempId,
     author,
@@ -1981,13 +2013,11 @@ function attachLongPress(bubbleEl, groupEl) {
     });
     groupEl.classList.add("pressed");
   };
-  // No PC: clicar em cima da mensagem mostra os 3 pontinhos
   bubbleEl.addEventListener("click", (e) => {
     if (e.target.closest("a") || e.target.closest("button")) return;
     e.stopPropagation();
     show();
   });
-  // No celular: pressionar (segurar o dedo) mostra os 3 pontinhos
   bubbleEl.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch") {
       timer = setTimeout(show, 320);
@@ -1996,7 +2026,6 @@ function attachLongPress(bubbleEl, groupEl) {
   bubbleEl.addEventListener("pointerup", () => clearTimeout(timer));
   bubbleEl.addEventListener("pointerleave", () => clearTimeout(timer));
   bubbleEl.addEventListener("pointercancel", () => clearTimeout(timer));
-  // Botão direito no PC também revela
   bubbleEl.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     show();
@@ -2007,414 +2036,4 @@ function renderReplyQuote(replyAuthor, replyContent) {
   if (!replyContent && !replyAuthor) return null;
   const q = document.createElement("div");
   q.className = "msg-reply-quote";
-  q.innerHTML = `<span class="msg-reply-quote-author">${escapeHtml(replyAuthor || "Mensagem")}:</span>${escapeHtml(replyContent || "")}`;
-  return q;
-}
-
-
-function closeAllMsgMenus() {
-  openMenuKey = null;
-  document.querySelectorAll(".msg-menu-floating, .msg-menu").forEach((m) => m.remove());
-  document.querySelectorAll(".msg-more-btn.open").forEach((b) => b.classList.remove("open"));
-}
-
-function openFloatingMenu(anchorBtn, menuEl) {
-  menuEl.classList.add("msg-menu-floating");
-  menuEl.style.visibility = "hidden";
-  document.body.appendChild(menuEl);
-
-  const btnRect = anchorBtn.getBoundingClientRect();
-  const menuRect = menuEl.getBoundingClientRect();
-  const pad = 8;
-
-  let left = btnRect.left;
-  if (left + menuRect.width > window.innerWidth - pad) {
-    left = window.innerWidth - menuRect.width - pad;
-  }
-  if (left < pad) left = pad;
-
-  let top = btnRect.bottom + 4;
-  if (top + menuRect.height > window.innerHeight - pad) {
-    top = btnRect.top - menuRect.height - 4;
-  }
-  if (top < pad) top = pad;
-
-  menuEl.style.left = `${left}px`;
-  menuEl.style.top = `${top}px`;
-  menuEl.style.visibility = "visible";
-}
-
-function isSameAuthorGroup(prevAuthorKey, currAuthorKey, prevIso, currIso) {
-  if (!prevAuthorKey || !prevIso) return false;
-  if (prevAuthorKey !== currAuthorKey) return false;
-  const diffMs = new Date(currIso).getTime() - new Date(prevIso).getTime();
-  return diffMs < 10 * 60 * 1000;
-}
-
-
-// =========================================================
-// V15: Tags, Dev, Verificado, Banner Vídeo, Animações,
-//      DM Admin Delete, Optimistic Send, Media Chat/DM,
-//      Legacy @ Migration, Notifications
-// =========================================================
-const DEV_HANDLES = new Set(["alek", "alekine28ff"]);
-const VERIFIED_HANDLES = new Set(["zzpff", "biel", "alek", "alekine28ff"]);
-const NOTIF_TABLE = "notificacoes_app";
-const LOCAL_NOTIF_ENABLED_KEY = "mural_notif_enabled_v1";
-
-const btnNotifications = document.getElementById("btnNotifications");
-const myProfileBannerVideo = document.getElementById("myProfileBannerVideo");
-const otherProfileBannerVideo = document.getElementById("otherProfileBannerVideo");
-
-const inputChatFile = document.getElementById("inputChatFile");
-const btnChatRecordAudio = document.getElementById("btnChatRecordAudio");
-const globalAttachPreview = document.getElementById("globalAttachPreview");
-
-const inputDmFile = document.getElementById("inputDmFile");
-const btnDmRecordAudio = document.getElementById("btnDmRecordAudio");
-const dmAttachPreview = document.getElementById("dmAttachPreview");
-
-let pendingGlobalFile = null;
-let pendingDmFile = null;
-let mediaRecorderRef = null;
-let recordedChunks = [];
-let recordingTarget = null; // "global" | "dm"
-let notifRealtimeIniciado = false;
-let lastSeenNotifId = 0;
-
-// Toast container
-const toastStack = document.createElement("div");
-toastStack.className = "toast-stack";
-document.body.appendChild(toastStack);
-
-function showToast(title, body) {
-  const el = document.createElement("div");
-  el.className = "toast-item";
-  el.innerHTML = `<strong>${escapeHtml(title)}</strong><div>${escapeHtml(body)}</div>`;
-  toastStack.appendChild(el);
-  setTimeout(() => {
-    el.style.opacity = "0";
-    el.style.transition = "opacity 0.25s ease";
-    setTimeout(() => el.remove(), 260);
-  }, 4200);
-}
-
-function isDevHandle(handle) {
-  return DEV_HANDLES.has(String(handle || "").toLowerCase());
-}
-
-function isVerifiedHandle(handle) {
-  return VERIFIED_HANDLES.has(String(handle || "").toLowerCase());
-}
-
-function isVideoUrl(url = "") {
-  return /\.(mp4|webm|mov|m4v|ogg)(\?.*)?$/i.test(String(url));
-}
-
-function buildRoleBadgesHtml(handle, showOwnerTag = false) {
-  const h = String(handle || "").toLowerCase();
-  const parts = [];
-  if (isDevHandle(h)) {
-    parts.push('<span class="tag-badge tag-dev">Dev</span>');
-  } else if (showOwnerTag && isAdmin()) {
-    parts.push('<span class="tag-badge tag-dono">Modo dono</span>');
-  }
-  if (isVerifiedHandle(h)) {
-    parts.push('<span class="tag-badge tag-verified" title="Verificado">✓</span>');
-  }
-  return parts.join(" ");
-}
-
-function applyBannerMedia(bannerEl, videoEl, url) {
-  if (!bannerEl) return;
-  if (url && isVideoUrl(url)) {
-    bannerEl.style.backgroundImage = "";
-    if (videoEl) {
-      videoEl.src = url;
-      videoEl.hidden = false;
-      videoEl.play().catch(() => {});
-    }
-  } else {
-    if (videoEl) {
-      videoEl.pause();
-      videoEl.removeAttribute("src");
-      videoEl.hidden = true;
-    }
-    bannerEl.style.backgroundImage = url ? `url("${url}")` : "";
-  }
-}
-
-function triggerSwapAnim(el) {
-  if (!el) return;
-  el.classList.remove("media-anim-swap");
-  void el.offsetWidth;
-  el.classList.add("media-anim-swap");
-}
-
-// Notifications toggle + realtime
-function atualizarBotaoNotif() {
-  const enabled = localStorage.getItem(LOCAL_NOTIF_ENABLED_KEY) === "true";
-  btnNotifications.classList.toggle("enabled", enabled);
-  btnNotifications.title = enabled ? "Notificações ativadas (clique para desativar)" : "Ativar notificações";
-}
-
-btnNotifications.addEventListener("click", async () => {
-  const current = localStorage.getItem(LOCAL_NOTIF_ENABLED_KEY) === "true";
-  if (current) {
-    localStorage.setItem(LOCAL_NOTIF_ENABLED_KEY, "false");
-    atualizarBotaoNotif();
-    showToast("Notificações", "Notificações desativadas neste navegador.");
-    return;
-  }
-
-  if ("Notification" in window && Notification.permission === "default") {
-    try {
-      await Notification.requestPermission();
-    } catch {}
-  }
-  localStorage.setItem(LOCAL_NOTIF_ENABLED_KEY, "true");
-  atualizarBotaoNotif();
-  showToast("Notificações", "Notificações ativadas! Você receberá avisos de mensagens, curtidas e novidades.");
-});
-
-async function emitirNotificacao(tipo, titulo, mensagem, targetHandle = null) {
-  try {
-    await db.from(NOTIF_TABLE).insert({
-      actor_handle: currentUser ? currentUser.handle : "sistema",
-      target_handle: targetHandle,
-      tipo,
-      titulo,
-      mensagem,
-    });
-  } catch {}
-}
-
-function iniciarRealtimeNotificacoes() {
-  if (notifRealtimeIniciado) return;
-  notifRealtimeIniciado = true;
-
-  db.channel("mural-notif-realtime")
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: NOTIF_TABLE }, (payload) => {
-      const n = payload.new;
-      if (!n || (n.id && n.id <= lastSeenNotifId)) return;
-      if (n.id) lastSeenNotifId = n.id;
-
-      if (currentUser && n.actor_handle === currentUser.handle) return;
-      if (n.target_handle && currentUser && n.target_handle !== currentUser.handle) return;
-
-      const enabled = localStorage.getItem(LOCAL_NOTIF_ENABLED_KEY) === "true";
-      if (!enabled) return;
-
-      showToast(n.titulo || "Notificação", n.mensagem || "");
-      if ("Notification" in window && Notification.permission === "granted") {
-        try {
-          new Notification(n.titulo || "Mural Compartilhado", { body: n.mensagem || "" });
-        } catch {}
-      }
-    })
-    .subscribe();
-}
-
-// Helper de upload de anexo de chat/DM
-async function uploadChatAttachment(file) {
-  const ext = file.name.includes(".") ? file.name.split(".").pop() : "bin";
-  const path = `chat/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-  const { error } = await db.storage.from(BUCKET_NAME).upload(path, file, { cacheControl: "3600", upsert: false });
-  if (error) throw error;
-  const { data } = db.storage.from(BUCKET_NAME).getPublicUrl(path);
-  return {
-    url: data.publicUrl,
-    name: file.name,
-    mime: file.type || "",
-  };
-}
-
-function renderAttachPreview(barEl, fileObj, onClear) {
-  if (!fileObj) {
-    barEl.hidden = true;
-    barEl.innerHTML = "";
-    return;
-  }
-  barEl.hidden = false;
-  barEl.innerHTML = `
-    <span>Anexo pronto: <strong>${escapeHtml(fileObj.name)}</strong></span>
-    <button type="button" class="btn-icon reply-cancel-btn" aria-label="Remover anexo">&times;</button>
-  `;
-  barEl.querySelector("button").addEventListener("click", onClear);
-}
-
-inputChatFile.addEventListener("change", () => {
-  const f = inputChatFile.files[0];
-  if (!f) return;
-  pendingGlobalFile = f;
-  renderAttachPreview(globalAttachPreview, f, () => {
-    pendingGlobalFile = null;
-    inputChatFile.value = "";
-    renderAttachPreview(globalAttachPreview, null);
-  });
-});
-
-inputDmFile.addEventListener("change", () => {
-  const f = inputDmFile.files[0];
-  if (!f) return;
-  pendingDmFile = f;
-  renderAttachPreview(dmAttachPreview, f, () => {
-    pendingDmFile = null;
-    inputDmFile.value = "";
-    renderAttachPreview(dmAttachPreview, null);
-  });
-});
-
-async function toggleAudioRecording(mode) {
-  const btn = mode === "global" ? btnChatRecordAudio : btnDmRecordAudio;
-  if (mediaRecorderRef && mediaRecorderRef.state === "recording") {
-    mediaRecorderRef.stop();
-    return;
-  }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    alert("Seu navegador não suporta gravação de áudio.");
-    return;
-  }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    recordedChunks = [];
-    recordingTarget = mode;
-    mediaRecorderRef = new MediaRecorder(stream);
-    mediaRecorderRef.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) recordedChunks.push(e.data);
-    };
-    mediaRecorderRef.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
-      btn.classList.remove("recording");
-      const blob = new Blob(recordedChunks, { type: "audio/webm" });
-      const file = new File([blob], `audio-${Date.now()}.webm`, { type: "audio/webm" });
-      if (recordingTarget === "global") {
-        pendingGlobalFile = file;
-        renderAttachPreview(globalAttachPreview, file, () => {
-          pendingGlobalFile = null;
-          renderAttachPreview(globalAttachPreview, null);
-        });
-      } else {
-        pendingDmFile = file;
-        renderAttachPreview(dmAttachPreview, file, () => {
-          pendingDmFile = null;
-          renderAttachPreview(dmAttachPreview, null);
-        });
-      }
-      mediaRecorderRef = null;
-      recordingTarget = null;
-    };
-    mediaRecorderRef.start();
-    btn.classList.add("recording");
-    showToast("Gravando áudio", "Clique no microfone novamente para parar e anexar.");
-  } catch (err) {
-    alert("Não foi possível acessar o microfone: " + err.message);
-  }
-}
-
-btnChatRecordAudio.addEventListener("click", () => toggleAudioRecording("global"));
-btnDmRecordAudio.addEventListener("click", () => toggleAudioRecording("dm"));
-
-function renderMediaBlock(attUrl, attName, attMime) {
-  if (!attUrl) return null;
-  const wrap = document.createElement("div");
-  wrap.className = "msg-media";
-  const nameOrUrl = String(attName || attUrl || "").toLowerCase();
-  const mime = String(attMime || "").toLowerCase();
-
-  const isImg = mime.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)(\?.*)?$/i.test(nameOrUrl);
-  const isVid = mime.startsWith("video/") || /\.(mp4|webm|mov|m4v|ogv)(\?.*)?$/i.test(nameOrUrl);
-  const isAud = mime.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|aac|opus|flac|webm)(\?.*)?$/i.test(nameOrUrl) && !isVid;
-
-  if (isImg) {
-    const img = document.createElement("img");
-    img.src = attUrl;
-    img.alt = attName || "Imagem";
-    img.addEventListener("click", () => { lightboxImg.src = attUrl; lightbox.hidden = false; });
-    wrap.appendChild(img);
-  } else if (isVid) {
-    const video = document.createElement("video");
-    video.src = attUrl;
-    video.controls = true;
-    video.playsInline = true;
-    video.preload = "metadata";
-    wrap.appendChild(video);
-  } else if (isAud) {
-    const audio = document.createElement("audio");
-    audio.src = attUrl;
-    audio.controls = true;
-    audio.preload = "metadata";
-    wrap.appendChild(audio);
-  } else {
-    const a = document.createElement("a");
-    a.className = "msg-file-link";
-    a.href = attUrl;
-    a.target = "_blank";
-    a.rel = "noopener";
-    a.download = attName || "arquivo";
-    a.textContent = `📎 ${attName || "Baixar arquivo"}`;
-    wrap.appendChild(a);
-  }
-  return wrap;
-}
-
-// Retrocompatibilidade: vincular arquivos antigos ao @ da conta atual se bater pelo nome
-function extrairHandleComFallback(item) {
-  const h = extrairHandleDeAutor(item.author);
-  if (h) return h;
-  if (currentUser && item.author && item.author.trim().toLowerCase() === currentUser.display_name.trim().toLowerCase()) {
-    return currentUser.handle;
-  }
-  return null;
-}
-
-
-// =========================================================
-// V19: Bloqueio de nick invisível, edição confiável, 0 delay DM,
-//      navegação ao clicar na mensagem respondida
-// =========================================================
-function hasVisibleText(str = "") {
-  const cleaned = String(str)
-    .replace(/[\u200B-\u200D\uFEFF\u2060\u180E\u034F\u2800\u00A0]/g, "")
-    .trim();
-  return cleaned.length > 0;
-}
-
-function sanitizeDisplayName(str = "") {
-  return String(str)
-    .replace(/[\u200B-\u200D\uFEFF\u2060\u180E\u034F\u2800]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-async function updateMessageContentReliable(tableName, msgId, newContent) {
-  let res = await db
-    .from(tableName)
-    .update({ content: newContent, edited: true })
-    .eq("id", msgId)
-    .select("id, content, edited");
-
-  if (res.error && /column|schema cache|does not exist/i.test(String(res.error.message || ""))) {
-    res = await db
-      .from(tableName)
-      .update({ content: newContent })
-      .eq("id", msgId)
-      .select("id, content");
-  }
-  if (res.error) throw res.error;
-  return res.data && res.data[0] ? res.data[0] : { id: msgId, content: newContent, edited: true };
-}
-
-function scrollToRepliedMessage(containerEl, replyId) {
-  if (!containerEl || replyId === null || replyId === undefined) return;
-  const target = containerEl.querySelector(`[data-msg-id="${CSS.escape(String(replyId))}"]`);
-  if (!target) {
-    showToast("Mensagem", "A mensagem original não está carregada nesta visualização.");
-    return;
-  }
-  target.scrollIntoView({ behavior: "smooth", block: "center" });
-  target.classList.remove("reply-highlight");
-  void target.offsetWidth;
-  target.classList.add("reply-highlight");
-  setTimeout(() => target.classList.remove("reply-highlight"), 1400);
-}
+  q.innerHTML =
