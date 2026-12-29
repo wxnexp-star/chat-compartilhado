@@ -13,6 +13,7 @@ const LOCAL_TOKENS_KEY = "mural_meus_arquivos_tokens";
 const LOCAL_CHAT_TOKENS_KEY = "mural_meus_chat_tokens";
 const LOCAL_ADMIN_KEY = "mural_admin_ativo_v3";
 const LOCAL_ACCOUNT_KEY = "mural_conta_logada_v1";
+const LOCAL_SITE_UNLOCKED_KEY = "mural_site_desbloqueado_v1";
 
 const SENHA_SITE_HASH = "4cd30640d9cae8bf7e5b2272cb66664bca3440e45e1689b220edf2814c56d0a3";
 const SENHA_ADMIN_HASH = "b9b9d96bbbfc513fe4a772d82a8163eccf018de1dbba968ab7e6d7775cb50c5c";
@@ -326,6 +327,7 @@ function salvarSessao(profile) {
     banner_url: profile.banner_url || "",
   };
   localStorage.setItem(LOCAL_ACCOUNT_KEY, JSON.stringify(currentUser));
+  localStorage.setItem(LOCAL_SITE_UNLOCKED_KEY, "true");
 }
 
 function atualizarHeaderUsuario() {
@@ -368,21 +370,35 @@ async function bootApp() {
       if (parsed && parsed.handle) {
         currentUser = parsed;
         iniciarSite();
-        // Atualiza dados frescos do perfil no Supabase
         const { data } = await db
           .from(PROFILES_TABLE)
-          .select("id, handle, display_name, avatar_url, banner_url")
+          .select("id, handle, display_name, avatar_url, banner_url, status")
           .eq("handle", parsed.handle)
           .maybeSingle();
-        if (data) {
+        if (data && (!data.status || data.status === "active")) {
           salvarSessao(data);
           atualizarHeaderUsuario();
+        } else if (data && data.status !== "active") {
+          localStorage.removeItem(LOCAL_ACCOUNT_KEY);
+          currentUser = null;
+          document.body.classList.add("gate-locked");
+          siteGate.hidden = true;
+          authGate.hidden = false;
+          loginHandle.focus();
         }
         return;
       }
     } catch {
       localStorage.removeItem(LOCAL_ACCOUNT_KEY);
     }
+  }
+
+  if (localStorage.getItem(LOCAL_SITE_UNLOCKED_KEY) === "true") {
+    document.body.classList.add("gate-locked");
+    siteGate.hidden = true;
+    authGate.hidden = false;
+    loginHandle.focus();
+    return;
   }
 
   // Não logado -> pede a senha do site primeiro
@@ -396,6 +412,7 @@ formSiteGate.addEventListener("submit", async (e) => {
   e.preventDefault();
   const digitada = inputSitePass.value.trim();
   if ((await sha256Hex(digitada)) === SENHA_SITE_HASH) {
+    localStorage.setItem(LOCAL_SITE_UNLOCKED_KEY, "true");
     siteGateError.hidden = true;
     siteGate.hidden = true;
     authGate.hidden = false;
