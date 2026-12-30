@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat - Robô K-7</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <div class="whatsapp-container">
+    <div class="chat-header">
+      <div class="avatar">K7</div>
+      <div class="contact-info">
+        <h2>Robô K-7</h2>
+        <span id="statusText">online • humor: neutro</span>
+      </div>
+    </div>
+
+    <div class="chat-messages" id="chatMessages">
+      <div class="message received">
+        <p>Sistemas online. Eu sou o K-7. Sobre o que você quer conversar hoje?</p>
+        <span class="time">agora</span>
+      </div>
+    </div>
+
+    <form class="chat-input-area" id="chatForm">
+      <input type="text" id="userInput" placeholder="Mensagem" autocomplete="off" required>
+      <button type="submit" aria-label="Enviar">➤</button>
+    </form>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
